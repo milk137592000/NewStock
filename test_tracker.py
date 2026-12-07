@@ -1,4 +1,6 @@
-from datetime import timedelta
+import json
+from datetime import date, timedelta
+import numpy as np
 import pandas as pd
 from tracker import (
     check_market_drop,
@@ -7,6 +9,9 @@ from tracker import (
     calculate_rsi,
     calculate_kd,
     _adjust_unadjusted_splits,
+    _clean_ohlc_df,
+    _append_or_update_realtime_bar,
+    sanitize_json_data,
     get_env_config,
     ETF_LIST,
     today_taipei,
@@ -159,6 +164,23 @@ def run_tests():
     print("=== 3. 測試大盤下跌警報回歸檢查 ===")
     res = check_market_drop(22700.0, 23000.0, state, config)
     assert len(res["messages"]) == 0
+
+    print("=== 4. 測試 Yahoo Close=NaN 異常列清理與 JSON 安全消毒 ===")
+    idx = pd.date_range("2026-12-01", periods=5, freq="B")
+    df_nan = pd.DataFrame({
+        "Open": [100.0, 101.0, 102.0, 103.0, np.nan],
+        "High": [101.0, 102.0, 103.0, 104.0, 99.0],
+        "Low": [99.0, 100.0, 101.0, 102.0, 95.0],
+        "Close": [100.5, 101.5, 102.5, 103.5, np.nan],
+        "Volume": [1000, 1100, 1200, 1300, 0],
+    }, index=idx)
+    df_cleaned = _clean_ohlc_df(df_nan)
+    assert len(df_cleaned) == 4 and not df_cleaned["Close"].isna().any()
+    df_rt = _append_or_update_realtime_bar(df_cleaned, 96.5, trade_date=date(2026, 12, 7))
+    assert len(df_rt) == 5 and float(df_rt.iloc[-1]["Close"]) == 96.5
+    safe_payload = sanitize_json_data({"price": np.float64(96.5), "bad": float("nan"), "flag": np.bool_(True)})
+    assert safe_payload["bad"] is None and safe_payload["flag"] is True
+    json.dumps(safe_payload, allow_nan=False)
 
     print("\n所有測試皆通過！")
 

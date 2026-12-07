@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from tracker import (
     run_tracking_cycle, get_env_config, send_line_message, send_discord_message,
     get_historical_and_indicators, now_taipei, ETF_LIST, GROUP_LABELS,
-    run_biweekly_etf_analysis, WATCHLIST_ETF
+    run_biweekly_etf_analysis, WATCHLIST_ETF, sanitize_json_data
 )
 from scheduler import start_scheduler, shutdown_scheduler
 
@@ -321,7 +321,7 @@ async def get_chart_data(symbol: str):
                 "Lower": df["Lower"].tolist(),
             })
             
-        return {"success": True, "symbol": symbol, "data": chart_data}
+        return {"success": True, "symbol": symbol, "data": sanitize_json_data(chart_data)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"讀取圖表數據失敗: {e}")
 
@@ -330,7 +330,7 @@ def get_biweekly_analysis():
     """獲取長線 ETF 雙週分析資料（不發送 LINE）"""
     try:
         res = run_biweekly_etf_analysis(force=True, send_line=False)
-        return {"success": True, "data": res}
+        return {"success": True, "data": sanitize_json_data(res)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"執行雙週分析失敗: {e}")
 
@@ -339,7 +339,7 @@ def trigger_biweekly_analysis():
     """手動觸發長線 ETF 雙週分析並發送 LINE 推播"""
     try:
         res = run_biweekly_etf_analysis(force=True, send_line=True)
-        return {"success": True, "data": res}
+        return {"success": True, "data": sanitize_json_data(res)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"觸發雙週分析失敗: {e}")
 

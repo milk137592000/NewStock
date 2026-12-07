@@ -17,19 +17,19 @@ TZ_TAIPEI = pytz.timezone("Asia/Taipei")
 scheduler = BackgroundScheduler(timezone=TZ_TAIPEI)
 
 def keep_alive():
-    """定時 Ping 自己的 /health 端點，防止 Render 免費版因無流量而休眠"""
-    app_url = os.environ.get("RENDER_EXTERNAL_URL", "")
-    if not app_url:
-        app_url = os.environ.get("APP_URL", "")
-    
+    """定時 Ping 自己的 /health 端點，協助維持服務活躍"""
+    app_url = (
+        os.environ.get("RENDER_EXTERNAL_URL")
+        or os.environ.get("APP_URL")
+        or "https://newstock-kmju.onrender.com"
+    ).strip().rstrip("/")
+
     if app_url:
         try:
             response = requests.get(f"{app_url}/health", timeout=10)
             logger.info(f"[Keep-Alive] Ping {app_url}/health -> {response.status_code}")
         except Exception as e:
             logger.warning(f"[Keep-Alive] Ping 失敗: {e}")
-    else:
-        logger.debug("[Keep-Alive] 未設定 APP_URL 或 RENDER_EXTERNAL_URL，跳過自我喚醒。")
 
 def start_scheduler():
     if not scheduler.running:
@@ -89,12 +89,12 @@ def start_scheduler():
             replace_existing=True
         )
         
-        # 5. Keep-Alive 防休眠排程：每 10 分鐘 Ping 自己一次，全天候運作
+        # 5. Keep-Alive 防休眠排程：每 8 分鐘 Ping 自己一次，全天候運作
         scheduler.add_job(
             func=keep_alive,
-            trigger=IntervalTrigger(minutes=10),
+            trigger=IntervalTrigger(minutes=8),
             id="keep_alive_job",
-            name="防休眠自我喚醒 (每10分鐘)",
+            name="防休眠自我喚醒 (每8分鐘)",
             replace_existing=True
         )
         

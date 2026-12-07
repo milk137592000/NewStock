@@ -1,5 +1,6 @@
 import os
 import json
+import math
 import threading
 import requests
 import pandas as pd
@@ -407,11 +408,23 @@ def get_twse_realtime() -> dict:
                         yesterday_close = 0.0
                         
                     name = item.get("n", "")
+                    trade_date_str = (item.get("d") or "").strip()
+                    trade_date = None
+                    if len(trade_date_str) == 8 and trade_date_str.isdigit():
+                        try:
+                            trade_date = date(
+                                int(trade_date_str[:4]),
+                                int(trade_date_str[4:6]),
+                                int(trade_date_str[6:8]),
+                            )
+                        except ValueError:
+                            trade_date = None
                     result[code] = {
                         "price": price,
                         "yesterday_close": yesterday_close,
                         "name": name,
-                        "time": item.get("tlong", "")
+                        "time": item.get("tlong", ""),
+                        "trade_date": trade_date,
                     }
                 return result
     except Exception as e:
@@ -485,8 +498,45 @@ def calculate_rsi(df: pd.DataFrame, period: int = 14) -> pd.DataFrame:
     df['RSI'] = rsi.fillna(50.0)
     return df
 
-def _append_or_update_realtime_bar(df_daily: pd.DataFrame, realtime_price: float) -> pd.DataFrame:
-    """將證交所盤中即時價融合進最新一根日 K 棒，使日/週線指標即時反映盤中波動"""
+def _clean_ohlc_df(df: pd.DataFrame) -> pd.DataFrame:
+    """清理 Yahoo Finance 異常空值列（例如當日 Close=None/NaN 導致指標與 JSON 500 崩潰）"""
+    if df is None or df.empty or 'Close' not in df.columns:
+        return df
+
+    df = df.copy()
+    df['Close'] = pd.to_numeric(df['Close'], errors='coerce')
+    df = df[df['Close'].notna() & (df['Close'] > 0)].copy()
+    if df.empty:
+        return df
+
+    for col in ('Open', 'High', 'Low'):
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors='coerce').fillna(df['Close'])
+    if 'Volume' in df.columns:
+        df['Volume'] = pd.to_numeric(df['Volume'], errors='coerce').fillna(0.0)
+    return df
+
+def sanitize_json_data(obj):
+    """遞迴清理 NaN / Inf / numpy 型別，避免 FastAPI 回傳 JSON 時發生 500 錯誤"""
+    if isinstance(obj, dict):
+        return {k: sanitize_json_data(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [sanitize_json_data(v) for v in obj]
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        val = float(obj)
+        return val if math.isfinite(val) else None
+    return obj
+
+def _append_or_update_realtime_bar(
+    df_daily: pd.DataFrame,
+    realtime_price: float,
+    trade_date: date = None,
+) -> pd.DataFrame:
+    """將證交所即時／當日收盤價融合進對應交易日 K 棒，使日/週線指標即時反映"""
     if df_daily is None or df_daily.empty or not realtime_price or realtime_price <= 0:
         return df_daily
 
@@ -495,24 +545,28 @@ def _append_or_update_realtime_bar(df_daily: pd.DataFrame, realtime_price: float
     last_date = last_idx.date() if hasattr(last_idx, "date") else today_taipei()
     today_dt = today_taipei()
     now_dt = now_taipei()
+    target_date = trade_date or today_dt
+    rt = float(realtime_price)
 
-    if last_date == today_dt:
-        df.iloc[-1, df.columns.get_loc('Close')] = float(realtime_price)
+    if last_date == target_date:
+        df.iloc[-1, df.columns.get_loc('Close')] = rt
         if 'High' in df.columns:
-            df.iloc[-1, df.columns.get_loc('High')] = max(float(df.iloc[-1]['High']), float(realtime_price))
+            old_h = df.iloc[-1]['High']
+            df.iloc[-1, df.columns.get_loc('High')] = max(float(old_h), rt) if pd.notna(old_h) else rt
         if 'Low' in df.columns:
-            df.iloc[-1, df.columns.get_loc('Low')] = min(float(df.iloc[-1]['Low']), float(realtime_price))
-    elif last_date < today_dt and now_dt.weekday() < 5 and (now_dt.hour, now_dt.minute) >= (9, 0):
+            old_l = df.iloc[-1]['Low']
+            df.iloc[-1, df.columns.get_loc('Low')] = min(float(old_l), rt) if pd.notna(old_l) else rt
+    elif target_date > last_date and (
+        trade_date is not None or (now_dt.weekday() < 5 and (now_dt.hour, now_dt.minute) >= (9, 0))
+    ):
         new_row = df.iloc[[-1]].copy()
-        new_idx = pd.Timestamp(now_dt.replace(hour=13, minute=30, second=0, microsecond=0))
+        new_idx = pd.Timestamp(datetime.combine(target_date, datetime.min.time()).replace(hour=13, minute=30))
         if getattr(df.index, "tz", None) is not None:
-            new_idx = new_idx.tz_convert(df.index.tz) if new_idx.tzinfo else new_idx.tz_localize(df.index.tz)
-        else:
-            new_idx = new_idx.tz_localize(None)
+            new_idx = new_idx.tz_localize(df.index.tz)
         new_row.index = pd.DatetimeIndex([new_idx])
         for col in ('Open', 'High', 'Low', 'Close'):
             if col in new_row.columns:
-                new_row[col] = float(realtime_price)
+                new_row[col] = rt
         if 'Volume' in new_row.columns:
             new_row['Volume'] = 0.0
         df = pd.concat([df, new_row])
@@ -562,20 +616,23 @@ def get_historical_and_indicators(
     config: dict,
     df_daily: pd.DataFrame = None,
     realtime_price: float = 0.0,
+    trade_date: date = None,
 ) -> dict:
     """獲取歷史日 K 線並計算最新的技術指標（含 KD、布林、RSI14、季線與年線）"""
     if df_daily is None:
         ticker = yf.Ticker(symbol)
-        df = ticker.history(period="1y")
-        if df.empty:
+        df = _clean_ohlc_df(ticker.history(period="1y"))
+        if df is None or df.empty:
             print(f"[YFINANCE ERROR] 無法取得 {symbol} 的歷史數據")
             return {}
         df = _adjust_unadjusted_splits(df, symbol=symbol)
     else:
-        df = df_daily.copy()
+        df = _clean_ohlc_df(df_daily)
+        if df is None or df.empty:
+            return {}
 
     if realtime_price and realtime_price > 0:
-        df = _append_or_update_realtime_bar(df, realtime_price)
+        df = _append_or_update_realtime_bar(df, realtime_price, trade_date=trade_date)
 
     # 計算日線 KD、布林與 RSI(14)
     df = calculate_kd(df, period=config["KD_PERIOD"])
@@ -587,23 +644,28 @@ def get_historical_and_indicators(
     latest = df.iloc[-1]
     prev = df.iloc[-2] if len(df) > 1 else latest
 
+    price_val = float(latest["Close"])
+    prev_price_val = float(prev["Close"])
+    ma_val = float(latest["MA"]) if pd.notna(latest["MA"]) else price_val
+    upper_val = float(latest["Upper"]) if pd.notna(latest["Upper"]) else price_val
+    lower_val = float(latest["Lower"]) if pd.notna(latest["Lower"]) else price_val
     ma60_val = float(latest["MA60"]) if pd.notna(latest["MA60"]) else None
     ma200_val = float(latest["MA200"]) if pd.notna(latest["MA200"]) else None
 
     return {
         "df": df,
-        "price": float(latest["Close"]),
-        "prev_price": float(prev["Close"]),
-        "K": float(latest["K"]),
-        "D": float(latest["D"]),
-        "prev_K": float(prev["K"]),
-        "prev_D": float(prev["D"]),
-        "RSI": float(latest["RSI"]),
-        "MA": float(latest["MA"]),
+        "price": price_val,
+        "prev_price": prev_price_val,
+        "K": float(latest["K"]) if pd.notna(latest["K"]) else 50.0,
+        "D": float(latest["D"]) if pd.notna(latest["D"]) else 50.0,
+        "prev_K": float(prev["K"]) if pd.notna(prev["K"]) else 50.0,
+        "prev_D": float(prev["D"]) if pd.notna(prev["D"]) else 50.0,
+        "RSI": float(latest["RSI"]) if pd.notna(latest["RSI"]) else 50.0,
+        "MA": ma_val,
         "MA60": ma60_val,
         "MA200": ma200_val,
-        "Upper": float(latest["Upper"]),
-        "Lower": float(latest["Lower"]),
+        "Upper": upper_val,
+        "Lower": lower_val,
     }
 
 def get_weekly_indicators(
@@ -611,24 +673,25 @@ def get_weekly_indicators(
     etf_meta: dict,
     config: dict = None,
     realtime_price: float = 0.0,
+    trade_date: date = None,
 ) -> dict:
     """獲取週線指標（KD、布林、RSI14、52 週高點與 20 週均線乖離率）用於進場訊號判斷"""
     ticker = yf.Ticker(symbol)
     # 拉取 18 個月日線，確保有足夠資料算 52 週高點、200 日年線與 20 週布林
-    df_daily = ticker.history(period="18mo")
+    df_daily = _clean_ohlc_df(ticker.history(period="18mo"))
 
-    if df_daily.empty or len(df_daily) < 20:
+    if df_daily is None or df_daily.empty or len(df_daily) < 20:
         print(f"[WEEKLY ERROR] 無法取得 {symbol} 足夠的歷史數據")
         return {}
 
     df_daily = _adjust_unadjusted_splits(df_daily, symbol=symbol)
     if realtime_price and realtime_price > 0:
-        df_daily = _append_or_update_realtime_bar(df_daily, realtime_price)
+        df_daily = _append_or_update_realtime_bar(df_daily, realtime_price, trade_date=trade_date)
 
     # 計算 52 週（約 252 個交易日）最高價
     high_52w = float(df_daily['High'].tail(252).max()) if len(df_daily) >= 252 else float(df_daily['High'].max())
     current_price = float(df_daily.iloc[-1]['Close'])
-    drop_from_high = ((high_52w - current_price) / high_52w) * 100  # 正值=跌幅百分比
+    drop_from_high = ((high_52w - current_price) / high_52w) * 100 if high_52w > 0 else 0.0
 
     # 日線轉週線
     df_weekly = df_daily.resample('W').agg({
@@ -637,7 +700,7 @@ def get_weekly_indicators(
         'Low': 'min',
         'Close': 'last',
         'Volume': 'sum'
-    }).dropna()
+    }).dropna(subset=['Close'])
 
     if len(df_weekly) < 10:
         print(f"[WEEKLY ERROR] {symbol} 週線資料不足")
@@ -656,21 +719,23 @@ def get_weekly_indicators(
 
     latest = df_weekly.iloc[-1]
     prev = df_weekly.iloc[-2] if len(df_weekly) > 1 else latest
-    weekly_ma = float(latest["MA"])
+    weekly_ma = float(latest["MA"]) if pd.notna(latest["MA"]) else current_price
+    weekly_upper = float(latest["Upper"]) if pd.notna(latest["Upper"]) else current_price
+    weekly_lower = float(latest["Lower"]) if pd.notna(latest["Lower"]) else current_price
     bias_20w = ((current_price - weekly_ma) / weekly_ma) * 100 if weekly_ma > 0 else 0.0
 
     return {
         "df_daily": df_daily,
         "df_weekly": df_weekly,
         "price": current_price,
-        "weekly_K": float(latest["K"]),
-        "weekly_D": float(latest["D"]),
-        "prev_weekly_K": float(prev["K"]),
-        "prev_weekly_D": float(prev["D"]),
-        "weekly_RSI": float(latest["RSI"]),
+        "weekly_K": float(latest["K"]) if pd.notna(latest["K"]) else 50.0,
+        "weekly_D": float(latest["D"]) if pd.notna(latest["D"]) else 50.0,
+        "prev_weekly_K": float(prev["K"]) if pd.notna(prev["K"]) else 50.0,
+        "prev_weekly_D": float(prev["D"]) if pd.notna(prev["D"]) else 50.0,
+        "weekly_RSI": float(latest["RSI"]) if pd.notna(latest["RSI"]) else 50.0,
         "weekly_MA": weekly_ma,
-        "weekly_Upper": float(latest["Upper"]),
-        "weekly_Lower": float(latest["Lower"]),
+        "weekly_Upper": weekly_upper,
+        "weekly_Lower": weekly_lower,
         "bias_20w": bias_20w,
         "high_52w": high_52w,
         "drop_from_high_pct": drop_from_high,
@@ -1126,8 +1191,8 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
             print("[TRACKER] 無法取得證交所即時大盤資料，改用 yfinance 備份數據")
             try:
                 twii = yf.Ticker("^TWII")
-                hist = twii.history(period="2d")
-                if not hist.empty:
+                hist = _clean_ohlc_df(twii.history(period="5d"))
+                if hist is not None and not hist.empty:
                     current_index = float(hist.iloc[-1]["Close"])
                     yesterday_close = float(hist.iloc[-2]["Close"]) if len(hist) > 1 else current_index
                 else:
@@ -1140,16 +1205,18 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
         etf_daily = {}
         etf_weekly = {}
         for code, meta in ETF_LIST.items():
-            rt_price = realtime[code]["price"] if code in realtime and realtime[code]["price"] > 0 else 0.0
+            rt_entry = realtime.get(code) or {}
+            rt_price = rt_entry.get("price", 0.0) if rt_entry.get("price", 0.0) > 0 else 0.0
+            rt_date = rt_entry.get("trade_date")
             weekly = None
             try:
-                weekly = get_weekly_indicators(meta["yf"], meta, config=config, realtime_price=rt_price)
+                weekly = get_weekly_indicators(meta["yf"], meta, config=config, realtime_price=rt_price, trade_date=rt_date)
             except Exception as e:
                 print(f"[TRACKER ERROR] 獲取 {code} 週線指標失敗: {e}")
 
             try:
                 daily_source = weekly.get("df_daily") if weekly else None
-                info = get_historical_and_indicators(meta["yf"], config, df_daily=daily_source, realtime_price=rt_price)
+                info = get_historical_and_indicators(meta["yf"], config, df_daily=daily_source, realtime_price=rt_price, trade_date=rt_date)
                 if info:
                     etf_daily[code] = info
                     if weekly:
@@ -1258,13 +1325,13 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
             if all_notifications:
                 print(f"[TRACKER] 靜音模式，略過發送 {len(all_notifications)} 則通知且不覆寫狀態檔。")
 
-        return {
+        return sanitize_json_data({
             "timestamp": now_taipei().isoformat(),
             "drop_info": drop_info,
             "etf_info": etf_info,
             "notified_messages": all_notifications,
             "state": state
-        }
+        })
 
 def run_daily_etf_analysis(force: bool = False, send_line: bool = True) -> dict:
     """每個交易日執行一次的長線 ETF 每日精選與買進評估（同步採用新版多週期進場評分引擎）"""
@@ -1279,6 +1346,7 @@ def run_daily_etf_analysis(force: bool = False, send_line: bool = True) -> dict:
         return {"status": "skipped", "message": f"今日已執行過 ({today_str})"}
 
     print(f"\n[DAILY PICK] 開始執行長線標的每日精選分析：{today_str}")
+    realtime = get_twse_realtime()
 
     # 合併現有主力 ETF 與觀察池 ETF
     all_targets = {}
@@ -1291,10 +1359,13 @@ def run_daily_etf_analysis(force: bool = False, send_line: bool = True) -> dict:
 
     for code, meta in all_targets.items():
         try:
-            weekly = get_weekly_indicators(meta["yf"], meta, config=config)
+            rt_entry = realtime.get(code) or {}
+            rt_price = rt_entry.get("price", 0.0) if rt_entry.get("price", 0.0) > 0 else 0.0
+            rt_date = rt_entry.get("trade_date")
+            weekly = get_weekly_indicators(meta["yf"], meta, config=config, realtime_price=rt_price, trade_date=rt_date)
             if not weekly:
                 continue
-            daily = get_historical_and_indicators(meta["yf"], config, df_daily=weekly.get("df_daily"))
+            daily = get_historical_and_indicators(meta["yf"], config, df_daily=weekly.get("df_daily"), realtime_price=rt_price, trade_date=rt_date)
             if daily:
                 weekly.update({
                     "daily_K": daily["K"],
@@ -1411,13 +1482,13 @@ def run_daily_etf_analysis(force: bool = False, send_line: bool = True) -> dict:
     state["last_biweekly_date"] = today_str
     save_state(state)
 
-    return {
+    return sanitize_json_data({
         "status": "success",
         "date": today_str,
         "top3": top3,
         "results": analysis_results,
         "message": msg
-    }
+    })
 
 # 相容舊名稱呼叫
 run_biweekly_etf_analysis = run_daily_etf_analysis
