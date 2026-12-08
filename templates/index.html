@@ -355,6 +355,11 @@
                                 <label for="discord-webhook-daily">🗓️ 每日長線精選頻道 Webhook</label>
                                 <input type="password" id="discord-webhook-daily" placeholder="選填：專屬接收「每日 14:30 長線精選報告」">
                             </div>
+                            <div class="form-group">
+                                <label for="discord-proxy-url">🛡️ Cloudflare Worker 轉發網址（防 Render 共享 IP 被 429 封鎖）</label>
+                                <input type="text" id="discord-proxy-url" placeholder="選填：例如 https://discord-relay.xxx.workers.dev">
+                                <small>填入自建 Cloudflare Worker 網址後，上方所有頻道將自動透過 Cloudflare 轉發至 Discord，完全不受 Render 429 限流影響。</small>
+                            </div>
                             <div class="divider"></div>
                             <h3><i class="fa-brands fa-line text-success"></i> LINE Messaging API 配置（選填）</h3>
                             <div class="form-group">
@@ -440,6 +445,6 @@
             </section>
         </main>
     </div>
-    <script src="/static/js/app.js?v=11"></script>
+    <script src="/static/js/app.js?v=12"></script>
 </body>
 </html>

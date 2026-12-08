@@ -55,6 +55,7 @@ class ConfigUpdate(BaseModel):
     DISCORD_WEBHOOK_MARKET: str = ""
     DISCORD_WEBHOOK_SIGNAL: str = ""
     DISCORD_WEBHOOK_DAILY: str = ""
+    DISCORD_PROXY_URL: str = ""
     LINE_CHANNEL_ACCESS_TOKEN: str = ""
     LINE_USER_ID: str = ""
     DROP_THRESHOLD: float
@@ -151,8 +152,9 @@ async def test_line_notification(request: Request):
 
 @app.post("/api/test_discord")
 async def test_discord_notification(request: Request):
-    """測試 Discord Webhook 推播通知（支援指定 channel_type 與未儲存的 webhook_url）"""
+    """測試 Discord Webhook 推播通知（支援指定 channel_type、未儲存 webhook_url 與 Cloudflare Worker proxy_url）"""
     webhook_url = ""
+    proxy_url = ""
     channel_type = "default"
     test_msg = "🔔【測試通知】台股與 ETF 智慧監控系統\n恭喜！您的 Discord Webhook 已成功連線，未來通知將會即時推播至此頻道！"
     try:
@@ -161,6 +163,8 @@ async def test_discord_notification(request: Request):
             channel_type = body["channel_type"]
         if body.get("message"):
             test_msg = body["message"]
+        if body.get("proxy_url"):
+            proxy_url = body["proxy_url"].strip().rstrip("/")
         if body.get("webhook_url"):
             candidate = body["webhook_url"].strip()
             # 若不是遮蔽字串才覆蓋測試，否則用系統已儲存對應頻道的 URL
@@ -170,7 +174,7 @@ async def test_discord_notification(request: Request):
         pass
 
     success, detail = send_discord_message(
-        test_msg, force=True, webhook_url=webhook_url, channel_type=channel_type
+        test_msg, force=True, webhook_url=webhook_url, channel_type=channel_type, proxy_url=proxy_url
     )
     if success:
         return {"success": True, "message": f"測試通知已發送（頻道類型：{channel_type}），請查看您的 Discord 頻道！"}
@@ -193,6 +197,7 @@ def _resolve_webhook_to_save(incoming: str, current: str, label: str) -> str:
     if val and not (
         val.startswith("https://discord.com/api/webhooks/")
         or val.startswith("https://discordapp.com/api/webhooks/")
+        or (val.startswith("https://") and "/api/webhooks/" in val)
     ):
         raise HTTPException(status_code=400, detail=f"{label} 格式不正確，應以 https://discord.com/api/webhooks/ 開頭。")
     return val
@@ -217,6 +222,7 @@ async def get_config():
         "DISCORD_WEBHOOK_MARKET_MASKED": _mask_discord_url(discord_market),
         "DISCORD_WEBHOOK_SIGNAL_MASKED": _mask_discord_url(discord_signal),
         "DISCORD_WEBHOOK_DAILY_MASKED": _mask_discord_url(discord_daily),
+        "DISCORD_PROXY_URL": config["DISCORD_PROXY_URL"],
         "DISCORD_CONFIGURED": bool(discord_url or discord_market or discord_signal or discord_daily),
         "LINE_CHANNEL_ACCESS_TOKEN_MASKED": masked_token,
         "LINE_USER_ID": config["LINE_USER_ID"],
@@ -250,12 +256,16 @@ async def update_config(update_data: ConfigUpdate):
     discord_daily_to_save = _resolve_webhook_to_save(
         update_data.DISCORD_WEBHOOK_DAILY, current_config["DISCORD_WEBHOOK_DAILY"], "每日精選 Webhook URL"
     )
+    proxy_to_save = (update_data.DISCORD_PROXY_URL or "").strip().rstrip("/")
+    if proxy_to_save and not proxy_to_save.startswith("https://"):
+        raise HTTPException(status_code=400, detail="Cloudflare Worker 轉發代理網址必須以 https:// 開頭。")
         
     env_lines = [
         f"DISCORD_WEBHOOK_URL={discord_to_save}",
         f"DISCORD_WEBHOOK_MARKET={discord_market_to_save}",
         f"DISCORD_WEBHOOK_SIGNAL={discord_signal_to_save}",
         f"DISCORD_WEBHOOK_DAILY={discord_daily_to_save}",
+        f"DISCORD_PROXY_URL={proxy_to_save}",
         f"LINE_CHANNEL_ACCESS_TOKEN={token_to_save}",
         f"LINE_USER_ID={update_data.LINE_USER_ID.strip()}",
         f"DROP_THRESHOLD={update_data.DROP_THRESHOLD}",

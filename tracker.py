@@ -35,6 +35,7 @@ def get_env_config():
         "DISCORD_WEBHOOK_MARKET": os.getenv("DISCORD_WEBHOOK_MARKET", "").strip(),
         "DISCORD_WEBHOOK_SIGNAL": os.getenv("DISCORD_WEBHOOK_SIGNAL", "").strip(),
         "DISCORD_WEBHOOK_DAILY": os.getenv("DISCORD_WEBHOOK_DAILY", "").strip(),
+        "DISCORD_PROXY_URL": os.getenv("DISCORD_PROXY_URL", "").strip().rstrip("/"),
         "LINE_CHANNEL_ACCESS_TOKEN": os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "").strip(),
         "LINE_USER_ID": os.getenv("LINE_USER_ID", "").strip(),
         "DROP_THRESHOLD": float(os.getenv("DROP_THRESHOLD", 500)),
@@ -200,13 +201,34 @@ def _extract_retry_after(response) -> float:
         pass
     return 0.0
 
+def _is_valid_discord_webhook_url(url: str) -> bool:
+    """檢查是否為合法的 Discord Webhook 或 Cloudflare Worker 轉發網址"""
+    if not url:
+        return False
+    if url.startswith("https://discord.com/api/webhooks/") or url.startswith("https://discordapp.com/api/webhooks/"):
+        return True
+    return url.startswith("https://") and "/api/webhooks/" in url
+
+def _rewrite_discord_url_with_proxy(target_url: str, proxy_url: str = "") -> str:
+    """若有設定 DISCORD_PROXY_URL（如 Cloudflare Worker），將 discord.com 網域替換為專屬代理網域"""
+    proxy = (proxy_url or "").strip().rstrip("/")
+    if not proxy:
+        return target_url
+    if proxy.endswith("/api/webhooks"):
+        proxy = proxy[: -len("/api/webhooks")].rstrip("/")
+    for prefix in ("https://discord.com", "https://discordapp.com"):
+        if target_url.startswith(prefix):
+            return proxy + target_url[len(prefix):]
+    return target_url
+
 def send_discord_message(
     message,
     force: bool = False,
     webhook_url: str = "",
     channel_type: str = "default",
+    proxy_url: str = "",
 ) -> tuple[bool, str]:
-    """透過 Discord Webhook 發送彩色卡片通知（支援批次 Embed、User-Agent 與 429 重試保護），回傳 (是否成功, 訊息)"""
+    """透過 Discord Webhook 發送彩色卡片通知（支援批次 Embed、Cloudflare Worker 轉發與 429 重試保護），回傳 (是否成功, 訊息)"""
     if is_night_quiet_hours() and not force:
         preview = message[0][:30] if isinstance(message, list) and message else str(message)[:30]
         print(f"[DISCORD QUIET] 目前為夜間免打擾時段 ({now_taipei().strftime('%H:%M')})，靜音略過發送: {preview}...")
@@ -218,9 +240,12 @@ def send_discord_message(
         print(f"[DISCORD WARNING] 未設定 Discord Webhook URL (type={channel_type})，略過 Discord 發送。")
         return False, "尚未設定 Discord Webhook URL"
 
-    if not (target_url.startswith("https://discord.com/api/webhooks/") or target_url.startswith("https://discordapp.com/api/webhooks/")):
+    if not _is_valid_discord_webhook_url(target_url):
         print("[DISCORD ERROR] Webhook URL 格式不正確。")
         return False, "Webhook URL 格式必須為 https://discord.com/api/webhooks/..."
+
+    active_proxy = (proxy_url or config.get("DISCORD_PROXY_URL", "")).strip()
+    send_url = _rewrite_discord_url_with_proxy(target_url, active_proxy)
 
     payload = _build_discord_payload(message)
     headers = {
@@ -230,7 +255,7 @@ def send_discord_message(
 
     for attempt in range(2):
         try:
-            response = requests.post(target_url, json=payload, headers=headers, timeout=10)
+            response = requests.post(send_url, json=payload, headers=headers, timeout=10)
             if response.status_code in (200, 204):
                 print(f"[DISCORD SUCCESS] Discord 訊息發送成功 (channel_type={channel_type}, embeds={len(payload['embeds'])})。")
                 return True, "Discord 通知發送成功"

@@ -14,6 +14,7 @@ from tracker import (
     _append_or_update_realtime_bar,
     _build_discord_payload,
     _chunk_discord_messages,
+    _rewrite_discord_url_with_proxy,
     send_discord_message,
     sanitize_json_data,
     get_env_config,
@@ -201,6 +202,20 @@ def run_tests():
             webhook_url="https://discord.com/api/webhooks/123/abc",
         )
         assert ok and mock_post.call_count == 2
+
+    rewritten = _rewrite_discord_url_with_proxy(
+        "https://discord.com/api/webhooks/123/abc",
+        "https://discord-relay.example.workers.dev/",
+    )
+    assert rewritten == "https://discord-relay.example.workers.dev/api/webhooks/123/abc"
+    with patch("tracker.requests.post", return_value=resp_204) as mock_post_proxy:
+        ok, _ = send_discord_message(
+            "🔔 代理測試",
+            force=True,
+            webhook_url="https://discord.com/api/webhooks/123/abc",
+            proxy_url="https://discord-relay.example.workers.dev",
+        )
+        assert ok and mock_post_proxy.call_args.args[0] == "https://discord-relay.example.workers.dev/api/webhooks/123/abc"
 
     print("\n所有測試皆通過！")
 

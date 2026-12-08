@@ -113,6 +113,7 @@ function initEventListeners() {
             DISCORD_WEBHOOK_MARKET: document.getElementById('discord-webhook-market').value,
             DISCORD_WEBHOOK_SIGNAL: document.getElementById('discord-webhook-signal').value,
             DISCORD_WEBHOOK_DAILY: document.getElementById('discord-webhook-daily').value,
+            DISCORD_PROXY_URL: document.getElementById('discord-proxy-url')?.value || '',
             LINE_CHANNEL_ACCESS_TOKEN: document.getElementById('line-token').value,
             LINE_USER_ID: document.getElementById('line-userid').value,
             DROP_THRESHOLD: parseFloat(document.getElementById('drop-threshold').value),
@@ -167,6 +168,9 @@ function initEventListeners() {
                 webhookUrl = defaultInput ? defaultInput.value : '';
             }
 
+            const proxyEl = document.getElementById('discord-proxy-url');
+            const proxyUrl = proxyEl ? proxyEl.value : '';
+
             btnTestDiscord.disabled = true;
             btnTestDiscord.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 發送中...';
             statusDiv.className = 'test-status-msg';
@@ -179,6 +183,7 @@ function initEventListeners() {
                     body: JSON.stringify({
                         message: testMsg,
                         webhook_url: webhookUrl,
+                        proxy_url: proxyUrl,
                         channel_type: channelType
                     })
                 });
@@ -278,6 +283,8 @@ async function fetchConfig() {
             const el = document.getElementById(elId);
             if (el) el.value = val || '';
         });
+        const proxyInput = document.getElementById('discord-proxy-url');
+        if (proxyInput) proxyInput.value = data.DISCORD_PROXY_URL || '';
         document.getElementById('line-token').value = data.LINE_CHANNEL_ACCESS_TOKEN_MASKED || '';
         document.getElementById('line-userid').value = data.LINE_USER_ID || '';
         document.getElementById('drop-threshold').value = data.DROP_THRESHOLD || 500;
