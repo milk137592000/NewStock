@@ -1,5 +1,6 @@
 import json
 from datetime import date, timedelta
+from unittest.mock import patch, MagicMock
 import numpy as np
 import pandas as pd
 from tracker import (
@@ -11,6 +12,9 @@ from tracker import (
     _adjust_unadjusted_splits,
     _clean_ohlc_df,
     _append_or_update_realtime_bar,
+    _build_discord_payload,
+    _chunk_discord_messages,
+    send_discord_message,
     sanitize_json_data,
     get_env_config,
     ETF_LIST,
@@ -181,6 +185,22 @@ def run_tests():
     safe_payload = sanitize_json_data({"price": np.float64(96.5), "bad": float("nan"), "flag": np.bool_(True)})
     assert safe_payload["bad"] is None and safe_payload["flag"] is True
     json.dumps(safe_payload, allow_nan=False)
+
+    print("=== 5. 測試 Discord 批次 Embed 合併與 429 重試處理 ===")
+    batch_payload = _build_discord_payload(["📊【0050 — 進場訊號】\nA", "📊【00830 — 進場訊號】\nB"])
+    assert len(batch_payload["embeds"]) == 2
+    chunks = _chunk_discord_messages(["msg"] * 12, max_embeds=8)
+    assert len(chunks) == 2 and len(chunks[0]) == 8 and len(chunks[1]) == 4
+
+    resp_429 = MagicMock(status_code=429, headers={"Retry-After": "0.1"}, text='{"retry_after":0.1}')
+    resp_204 = MagicMock(status_code=204, headers={}, text="")
+    with patch("tracker.requests.post", side_effect=[resp_429, resp_204]) as mock_post, patch("tracker.time.sleep"):
+        ok, _ = send_discord_message(
+            "🔔 測試",
+            force=True,
+            webhook_url="https://discord.com/api/webhooks/123/abc",
+        )
+        assert ok and mock_post.call_count == 2
 
     print("\n所有測試皆通過！")
 

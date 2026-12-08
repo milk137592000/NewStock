@@ -1,6 +1,7 @@
 import os
 import json
 import math
+import time
 import threading
 import requests
 import pandas as pd
@@ -114,8 +115,8 @@ def send_line_message(message: str, force: bool = False) -> bool:
         print(f"[LINE ERROR] 連線 LINE API 時發生異常: {e}")
         return False
 
-def _build_discord_payload(message: str) -> dict:
-    """將文字通知包裝為 Discord Embed 彩色卡片格式"""
+def _build_discord_embed(message: str) -> dict:
+    """將單則文字通知轉換為 Discord Embed 物件"""
     lines = [line for line in message.strip().split("\n")]
     title = lines[0][:250] if lines else "台股與 ETF 追蹤通知"
     body = "\n".join(lines[1:]).strip() if len(lines) > 1 else message
@@ -134,18 +135,40 @@ def _build_discord_payload(message: str) -> dict:
         color = 0x3B82F6  # 藍色一般資訊
 
     return {
-        "username": "台股與 ETF 智慧監控",
-        "embeds": [
-            {
-                "title": title,
-                "description": body or title,
-                "color": color,
-                "footer": {
-                    "text": f"台北時間 {now_taipei().strftime('%Y-%m-%d %H:%M:%S')}"
-                }
-            }
-        ]
+        "title": title,
+        "description": body or title,
+        "color": color,
+        "footer": {
+            "text": f"台北時間 {now_taipei().strftime('%Y-%m-%d %H:%M:%S')}"
+        }
     }
+
+def _build_discord_payload(messages) -> dict:
+    """將單則或多則通知包裝為 Discord Embed Payload（單次最多 10 張卡片）"""
+    if isinstance(messages, str):
+        messages = [messages]
+    embeds = [_build_discord_embed(m) for m in messages[:10]]
+    return {
+        "username": "台股與 ETF 智慧監控",
+        "embeds": embeds,
+    }
+
+def _chunk_discord_messages(messages: list[str], max_embeds: int = 8, max_chars: int = 5200) -> list[list[str]]:
+    """依 Discord API 上限（每則最多 10 張 Embed 且總字元 <= 6000）安全分批"""
+    batches = []
+    cur_batch = []
+    cur_chars = 0
+    for msg in messages:
+        msg_len = min(len(msg), 4000) + 120
+        if cur_batch and (len(cur_batch) >= max_embeds or cur_chars + msg_len > max_chars):
+            batches.append(cur_batch)
+            cur_batch = []
+            cur_chars = 0
+        cur_batch.append(msg)
+        cur_chars += msg_len
+    if cur_batch:
+        batches.append(cur_batch)
+    return batches
 
 DISCORD_CHANNEL_ENV_KEYS = {
     "market": "DISCORD_WEBHOOK_MARKET",
@@ -161,15 +184,32 @@ def _resolve_discord_webhook(config: dict, channel_type: str = "default", webhoo
     env_key = DISCORD_CHANNEL_ENV_KEYS.get(channel_type, "DISCORD_WEBHOOK_URL")
     return (config.get(env_key) or config.get("DISCORD_WEBHOOK_URL") or "").strip()
 
+def _extract_retry_after(response) -> float:
+    """從 Discord HTTP 429 回應標頭或 JSON 取出建議等待秒數"""
+    header_val = response.headers.get("Retry-After") or response.headers.get("X-RateLimit-Reset-After")
+    if header_val:
+        try:
+            return float(header_val)
+        except ValueError:
+            pass
+    try:
+        data = response.json()
+        if isinstance(data, dict) and data.get("retry_after") is not None:
+            return float(data["retry_after"])
+    except Exception:
+        pass
+    return 0.0
+
 def send_discord_message(
-    message: str,
+    message,
     force: bool = False,
     webhook_url: str = "",
     channel_type: str = "default",
 ) -> tuple[bool, str]:
-    """透過 Discord Webhook 發送彩色卡片通知（含夜間免打擾保護與分頻道路由），回傳 (是否成功, 訊息)"""
+    """透過 Discord Webhook 發送彩色卡片通知（支援批次 Embed、User-Agent 與 429 重試保護），回傳 (是否成功, 訊息)"""
     if is_night_quiet_hours() and not force:
-        print(f"[DISCORD QUIET] 目前為夜間免打擾時段 ({now_taipei().strftime('%H:%M')})，靜音略過發送: {message[:30]}...")
+        preview = message[0][:30] if isinstance(message, list) and message else str(message)[:30]
+        print(f"[DISCORD QUIET] 目前為夜間免打擾時段 ({now_taipei().strftime('%H:%M')})，靜音略過發送: {preview}...")
         return False, "夜間免打擾時段已靜音略過"
 
     config = get_env_config()
@@ -183,18 +223,76 @@ def send_discord_message(
         return False, "Webhook URL 格式必須為 https://discord.com/api/webhooks/..."
 
     payload = _build_discord_payload(message)
-    try:
-        response = requests.post(target_url, json=payload, timeout=10)
-        if response.status_code in (200, 204):
-            print(f"[DISCORD SUCCESS] Discord 訊息發送成功 (channel_type={channel_type})。")
-            return True, "Discord 通知發送成功"
-        else:
+    headers = {
+        "User-Agent": "DiscordBot (https://newstock-kmju.onrender.com, 1.0)",
+        "Content-Type": "application/json",
+    }
+
+    for attempt in range(2):
+        try:
+            response = requests.post(target_url, json=payload, headers=headers, timeout=10)
+            if response.status_code in (200, 204):
+                print(f"[DISCORD SUCCESS] Discord 訊息發送成功 (channel_type={channel_type}, embeds={len(payload['embeds'])})。")
+                return True, "Discord 通知發送成功"
+
+            if response.status_code == 429:
+                retry_after = _extract_retry_after(response)
+                # 短暫限流（<= 8 秒）自動等待重試一次；長封鎖（Render 共享 IP 被全域限流）立即回報明確說明
+                if attempt == 0 and 0 < retry_after <= 8.0:
+                    wait_s = min(retry_after + 0.3, 8.5)
+                    print(f"[DISCORD RATE LIMIT] HTTP 429，等待 {wait_s:.1f}s 後自動重試...")
+                    time.sleep(wait_s)
+                    continue
+
+                wait_hint = f"約 {int(round(retry_after))} 秒" if retry_after > 0 else "數分鐘至十幾分鐘"
+                err = (
+                    f"Render 免費機房的共享出口 IP 暫時遭到 Discord 全域限流（HTTP 429，請等待{wait_hint}後再試）。"
+                    f"這是同機房其他機器人共用 IP 造成，非本程式發送過快。"
+                )
+                print(f"[DISCORD ERROR] {err} | raw={response.text}")
+                return False, err
+
             err = f"HTTP {response.status_code}: {response.text}"
             print(f"[DISCORD ERROR] 發送失敗，{err}")
             return False, f"發送失敗（{err}）"
-    except Exception as e:
-        print(f"[DISCORD ERROR] 連線 Discord Webhook 時發生異常: {e}")
-        return False, f"連線異常: {e}"
+        except Exception as e:
+            print(f"[DISCORD ERROR] 連線 Discord Webhook 時發生異常: {e}")
+            return False, f"連線異常: {e}"
+
+    return False, "發送失敗（超過重試次數）"
+
+def send_notifications_batch(routed_notifications: list[tuple[str, str]], force: bool = False) -> bool:
+    """依頻道分組並合併 Discord Embeds 批次發送，大幅降低請求次數並避開 429 限流"""
+    if not routed_notifications:
+        return False
+
+    config = get_env_config()
+    has_line = bool(config["LINE_CHANNEL_ACCESS_TOKEN"] and config["LINE_USER_ID"])
+    any_success = False
+
+    # 1. Discord 依目標 Webhook 分組合併發送（最多 8 張卡片／次）
+    grouped_by_url: dict[str, tuple[str, list[str]]] = {}
+    for msg, ch_type in routed_notifications:
+        url = _resolve_discord_webhook(config, channel_type=ch_type)
+        if url:
+            if url not in grouped_by_url:
+                grouped_by_url[url] = (ch_type, [])
+            grouped_by_url[url][1].append(msg)
+
+    for idx, (url, (ch_type, msgs)) in enumerate(grouped_by_url.items()):
+        for batch in _chunk_discord_messages(msgs):
+            ok, _ = send_discord_message(batch, force=force, webhook_url=url, channel_type=ch_type)
+            if ok:
+                any_success = True
+            time.sleep(0.5)
+
+    # 2. LINE 依序發送
+    if has_line:
+        for msg, _ in routed_notifications:
+            if send_line_message(msg, force=force):
+                any_success = True
+
+    return any_success
 
 def send_notification(message: str, force: bool = False, channel_type: str = "default") -> bool:
     """統一多管道推播入口：同時支援 Discord Webhook（分頻道路由）與 LINE Messaging API"""
@@ -1316,10 +1414,9 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
 
                 etf_info[code] = card_data
 
-        # 5. 發送通知（只有在允許發送通知時才推播並寫入 state，避免看盤輪詢誤耗或覆寫紀錄）
+        # 5. 發送通知（只有在允許發送通知時才批次合併推播並寫入 state，避免大量並行請求觸發 429）
         if send_notifications:
-            for msg, ch_type in routed_notifications:
-                send_notification(msg, channel_type=ch_type)
+            send_notifications_batch(routed_notifications)
             save_state(state)
         else:
             if all_notifications:
