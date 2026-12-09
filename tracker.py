@@ -1236,23 +1236,20 @@ def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state
     last_drop = float(sig_state.get("last_trigger_drop_pct", 0.0) or 0.0)
     is_step_up = bool(in_cooldown and last_tier >= 1 and tier > last_tier and (drop_pct - last_drop) >= 4.0)
 
-    # 嚴格去重 2：冷卻期內且未突破至更高加碼層級時，每週最多只發一次冷卻提醒
-    iso_year, iso_week, _ = today_taipei().isocalendar()
-    current_week_str = f"{iso_year}-W{iso_week:02d}"
-    if in_cooldown and not is_step_up and sig_state.get("last_cooldown_notified_week") == current_week_str:
+    # 關鍵防護 2：冷卻期內且未突破至更高加碼層級時，不建議重複加碼，因此直接靜音不推播進場訊號
+    # （避免同一封訊息出現「不建議重複加碼」又寫「建議執行第 X 層加碼」的矛盾誤導）
+    if in_cooldown and not is_step_up:
         return []
 
     if is_step_up:
         title = f"📊【{name} ({code}) — 階梯升級進場訊號】"
-        cooldown_note = f"🚀 突破冷卻期限制！跌幅由第 {last_tier} 層 (-{last_drop:.1f}%) 擴大至第 {tier} 層，解鎖升級加碼"
+        cooldown_note = f"🚀 突破冷卻期限制！跌幅由第 {last_tier} 層 (-{last_drop:.1f}%) 擴大至第 {tier} 層，解鎖升級補買"
+        action_text = f"🚀 建議執行第 {tier} 層階梯補買（該層標準為當月基本扣款 {eval_res['multiplier']} 倍，扣除第 {last_tier} 層已買部位後補齊差額）"
         trigger_count = sig_state.get("trigger_count_this_year", 0) + 1
-    elif in_cooldown:
-        title = f"📊【{name} ({code}) — 進場訊號觸發】"
-        cooldown_note = f"⏸️ 冷卻期內（至 {cooldown_until}），維持單層紀律，不建議重複加碼"
-        trigger_count = sig_state.get("trigger_count_this_year", 0)
     else:
         title = f"📊【{name} ({code}) — 進場訊號觸發】"
         cooldown_note = "✅ 不在冷卻期（本次觸發後進入 20 交易日冷卻保護）"
+        action_text = eval_res["tier_action"]
         trigger_count = sig_state.get("trigger_count_this_year", 0) + 1
 
     strategies_str = " / ".join(eval_res["triggered_strategies"])
@@ -1273,7 +1270,7 @@ def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state
         f"📉 距 52 週高點：-{drop_pct:.1f}%（高點 {high_52w:.2f}）\n"
         f"⏱️ 冷卻期：{cooldown_note}\n"
         f"━━━━━━━━━━━━━━━━\n"
-        f"💡 {tier_icons} {eval_res['tier_action']}\n"
+        f"💡 {tier_icons} {action_text}\n"
         f"💲 目前價格：{price:.2f}\n"
         f"📅 本年度第 {trigger_count} 次觸發\n"
         f"⏰ {now_taipei().strftime('%Y-%m-%d %H:%M:%S')}"
@@ -1282,16 +1279,13 @@ def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state
 
     # 記錄已通知日期與階梯層級
     sig_state["last_notified_date"] = today_str
-    if in_cooldown and not is_step_up:
-        sig_state["last_cooldown_notified_week"] = current_week_str
-    else:
-        sig_state["last_trigger_date"] = today_str
-        sig_state["last_trigger_tier"] = tier
-        sig_state["last_trigger_drop_pct"] = round(drop_pct, 2)
-        sig_state["trigger_count_this_year"] = trigger_count
-        # 設定冷卻期：20 個交易日 ≈ 28 天
-        cooldown_end = (now_taipei() + timedelta(days=28)).date().isoformat()
-        sig_state["cooldown_until"] = cooldown_end
+    sig_state["last_trigger_date"] = today_str
+    sig_state["last_trigger_tier"] = tier
+    sig_state["last_trigger_drop_pct"] = round(drop_pct, 2)
+    sig_state["trigger_count_this_year"] = trigger_count
+    # 設定冷卻期：20 個交易日 ≈ 28 天
+    cooldown_end = (now_taipei() + timedelta(days=28)).date().isoformat()
+    sig_state["cooldown_until"] = cooldown_end
 
     return messages
 
@@ -1427,15 +1421,27 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
 
                     sig_state = state.get("signals_notified", {}).get(code, {})
                     cooldown_until = sig_state.get("cooldown_until", "") if isinstance(sig_state, dict) else ""
-                    card_data["in_cooldown"] = bool(cooldown_until and today_taipei().isoformat() <= cooldown_until)
+                    in_cooldown = bool(cooldown_until and today_taipei().isoformat() <= cooldown_until)
+                    last_tier = int(sig_state.get("last_trigger_tier", 0) or 0) if isinstance(sig_state, dict) else 0
+                    last_drop = float(sig_state.get("last_trigger_drop_pct", 0.0) or 0.0) if isinstance(sig_state, dict) else 0.0
+                    is_step_up = bool(
+                        in_cooldown
+                        and last_tier >= 1
+                        and eval_res["tier"] > last_tier
+                        and (weekly["drop_from_high_pct"] - last_drop) >= 4.0
+                    )
+                    cooling_hold = bool(in_cooldown and eval_res["actionable"] and not is_step_up)
+
+                    card_data["in_cooldown"] = in_cooldown
                     card_data["cooldown_until"] = cooldown_until
                     card_data["trigger_count"] = sig_state.get("trigger_count_this_year", 0) if isinstance(sig_state, dict) else 0
+                    card_data["cooling_hold"] = cooling_hold
 
                     sig = check_etf_signals_weekly(code, meta, weekly, state, config)
                     for m in sig:
                         all_notifications.append(m)
                         routed_notifications.append((m, "signal"))
-                    card_data["signal"] = len(sig) > 0 or eval_res["actionable"]
+                    card_data["signal"] = bool(len(sig) > 0 or (eval_res["actionable"] and not cooling_hold))
 
                 etf_info[code] = card_data
 

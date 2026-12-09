@@ -146,7 +146,14 @@ def run_tests():
     )
     msgs_t2 = check_etf_signals_weekly("0050", ETF_LIST["0050"], w_0050_t2, state, config)
     assert len(msgs_t2) == 1 and "階梯升級" in msgs_t2[0], "跌入更高加碼層級應解鎖階梯補買通知"
+    assert "階梯補買" in msgs_t2[0] and "不建議重複加碼" not in msgs_t2[0]
     assert state["signals_notified"]["0050"]["last_trigger_tier"] == 2
+
+    # 冷卻期內若隔天維持在同層級（未跌入第 3 層），應直接靜音，不再發送互相矛盾的提醒
+    state["signals_notified"]["0050"]["last_notified_date"] = yesterday_str
+    state["signals_notified"]["0050"]["last_trigger_date"] = yesterday_str
+    msgs_same_tier_cooldown = check_etf_signals_weekly("0050", ETF_LIST["0050"], w_0050_t2, state, config)
+    assert len(msgs_same_tier_cooldown) == 0, "冷卻期同層級不應發送矛盾的買進建議通知"
 
     # 案例 D：高波動組 00830 在 -12% 時屬正常波動 (Tier 0)，必須 >= 15% 才入第 1 層；>= 30% 第 3 層顯示無矛盾 1.0 倍上限
     w_00830_12 = _make_weekly_sample(drop_from_high_pct=12.0, weekly_RSI=31.0)

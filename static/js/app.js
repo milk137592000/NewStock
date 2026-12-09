@@ -451,6 +451,10 @@ function updateEtfCard(id, etfData, refClose) {
             const tierTag = etfData.entry_tier ? `・第${etfData.entry_tier}層` : '';
             badgeEl.className = 'signal-badge buy';
             badgeEl.textContent = `買進訊號${tierTag}`;
+        } else if (etfData.cooling_hold) {
+            const tierTag = etfData.entry_tier ? `・第${etfData.entry_tier}層` : '';
+            badgeEl.className = 'signal-badge watch';
+            badgeEl.textContent = `冷卻中暫緩加碼${tierTag}`;
         } else if (etfData.observation_only) {
             badgeEl.className = 'signal-badge watch';
             badgeEl.textContent = '偏低觀察 (未達第1層跌幅)';
