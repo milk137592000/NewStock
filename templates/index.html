@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/css/style.css?v=10">
+    <link rel="stylesheet" href="/static/css/style.css?v=14">
 </head>
 <body>
     <div class="app-container">
@@ -50,6 +50,31 @@
 
             <!-- 頁籤一：儀表板 -->
             <section id="tab-dashboard" class="tab-content active">
+                <!-- 燈號與顏色說明列 -->
+                <div class="legend-panel">
+                    <div class="legend-title"><i class="fa-solid fa-traffic-light text-warning"></i> 進場訊號 ＆ 燈號顏色說明</div>
+                    <div class="legend-grid">
+                        <div class="legend-group">
+                            <span class="legend-group-label">進場訊號燈號</span>
+                            <div class="legend-items">
+                                <span class="legend-chip"><span class="signal-badge buy legend-pill">買進訊號・第X層</span> 已達跌幅門檻＋技術指標觸發，可執行該層加碼</span>
+                                <span class="legend-chip"><span class="signal-badge watch legend-pill">冷卻中暫緩加碼 / 偏低觀察</span> 20交易日冷卻期不重複買，或跌幅尚未達第1層</span>
+                                <span class="legend-chip"><span class="signal-badge legend-pill">無訊號</span> 正常水位，維持原有定期定額</span>
+                            </div>
+                        </div>
+                        <div class="legend-group">
+                            <span class="legend-group-label">距52週高點跌幅 ＆ 漲跌顏色（台股紅漲綠跌）</span>
+                            <div class="legend-items">
+                                <span class="legend-chip"><b class="drop-value drop-low">綠色 &lt;10%</b> 正常波動</span>
+                                <span class="legend-chip"><b class="drop-value drop-mid">黃色 10%~14.9%</b> 初步回檔</span>
+                                <span class="legend-chip"><b class="drop-value drop-high">橘色 15%~19.9%</b> 中度修正</span>
+                                <span class="legend-chip"><b class="drop-value drop-severe">紅色 ≥20%</b> 深度特價區</span>
+                                <span class="legend-chip"><span class="badge triggered legend-pill">綠色已觸發</span> 大盤跌破警報關卡</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- 大盤與 ETF 焦點卡片 -->
                 <div class="cards-grid">
                     <!-- 大盤卡片 -->
@@ -298,6 +323,14 @@
                     </div>
                     <button id="btn-trigger-biweekly" class="btn btn-primary"><i class="fa-solid fa-paper-plane"></i> 立即推送每日精選通知</button>
                 </div>
+
+                <div class="legend-panel legend-panel-compact">
+                    <div class="legend-title"><i class="fa-solid fa-circle-info text-info"></i> 評分、位階與推播卡片顏色說明</div>
+                    <div class="legend-items">
+                        <span class="legend-chip"><b>進場評分：</b>🔥 ≥80 極佳黃金買點｜⚡ 65~79 優質加碼點｜✨ 50~64 偏低觀察點｜🌱 &lt;50 正常水位</span>
+                        <span class="legend-chip"><b>Discord 卡片邊條：</b>🔴 紅色＝大盤暴跌警報｜🟢 綠色＝ETF 進場訊號｜🟡 金色＝每日精選報告｜🔵 藍色＝系統測試</span>
+                    </div>
+                </div>
                 
                 <div id="biweekly-content">
                     <div class="loading-state"><i class="fa-solid fa-spinner fa-spin"></i> 載入長線每日精選數據中...</div>
@@ -445,6 +478,6 @@
             </section>
         </main>
     </div>
-    <script src="/static/js/app.js?v=13"></script>
+    <script src="/static/js/app.js?v=14"></script>
 </body>
 </html>
