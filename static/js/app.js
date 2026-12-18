@@ -406,10 +406,11 @@ function updateEtfCard(id, etfData, refClose) {
         kdEl.textContent = `K:${etfData.K.toFixed(0)}/D:${etfData.D.toFixed(0)} ｜ 週RSI:${weeklyRsi} 日:${dailyRsi}`;
     }
 
-    // 綜合進場評分與年線狀態
+    // 綜合進場評分與年線／爆量狀態
     if (scoreEl && etfData.entry_score !== undefined) {
         const ma200Note = etfData.below_ma200 ? ' (年線下)' : '';
-        scoreEl.textContent = `${etfData.entry_score}/100 ${etfData.score_label || ''}${ma200Note}`;
+        const volNote = etfData.has_volume_capitulation ? ' 🔥爆量' : '';
+        scoreEl.textContent = `${etfData.entry_score}/100 ${etfData.score_label || ''}${ma200Note}${volNote}`;
     }
     
     // 52 週高點跌幅
@@ -449,8 +450,9 @@ function updateEtfCard(id, etfData, refClose) {
     if (badgeEl) {
         if (etfData.signal) {
             const tierTag = etfData.entry_tier ? `・第${etfData.entry_tier}層` : '';
+            const styleTag = etfData.entry_style === 'right_side' ? ' (右側轉強)' : (etfData.entry_style === 'left_side' ? ' (左側分批)' : '');
             badgeEl.className = 'signal-badge buy';
-            badgeEl.textContent = `買進訊號${tierTag}`;
+            badgeEl.textContent = `買進訊號${tierTag}${styleTag}`;
         } else if (etfData.cooling_hold) {
             const tierTag = etfData.entry_tier ? `・第${etfData.entry_tier}層` : '';
             badgeEl.className = 'signal-badge watch';

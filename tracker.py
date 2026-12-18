@@ -761,8 +761,20 @@ def get_historical_and_indicators(
     df = calculate_kd(df, period=config["KD_PERIOD"])
     df = calculate_bollinger_bands(df, period=config["BOLLINGER_PERIOD"], std_dev=config["BOLLINGER_STD_DEV"])
     df = calculate_rsi(df, period=14)
+    df['MA5'] = df['Close'].rolling(window=5).mean() if len(df) >= 5 else df['Close']
     df['MA60'] = df['Close'].rolling(window=60).mean() if len(df) >= 60 else np.nan
     df['MA200'] = df['Close'].rolling(window=200).mean() if len(df) >= 200 else np.nan
+
+    # 計算近 3 個有效成交量日相對 20 日均量的最大量比（過濾合成 0 量列）
+    vol_ratio_3d = 1.0
+    if 'Volume' in df.columns:
+        valid_vols = pd.to_numeric(df['Volume'], errors='coerce')
+        valid_vols = valid_vols[valid_vols > 0]
+        if len(valid_vols) >= 20:
+            vol_ma20 = valid_vols.rolling(window=20).mean()
+            recent_ratios = (valid_vols.tail(3) / vol_ma20.tail(3)).replace([np.inf, -np.inf], np.nan).dropna()
+            if not recent_ratios.empty:
+                vol_ratio_3d = float(recent_ratios.max())
 
     latest = df.iloc[-1]
     prev = df.iloc[-2] if len(df) > 1 else latest
@@ -770,6 +782,7 @@ def get_historical_and_indicators(
     price_val = float(latest["Close"])
     prev_price_val = float(prev["Close"])
     ma_val = float(latest["MA"]) if pd.notna(latest["MA"]) else price_val
+    ma5_val = float(latest["MA5"]) if pd.notna(latest["MA5"]) else price_val
     upper_val = float(latest["Upper"]) if pd.notna(latest["Upper"]) else price_val
     lower_val = float(latest["Lower"]) if pd.notna(latest["Lower"]) else price_val
     ma60_val = float(latest["MA60"]) if pd.notna(latest["MA60"]) else None
@@ -784,11 +797,14 @@ def get_historical_and_indicators(
         "prev_K": float(prev["K"]) if pd.notna(prev["K"]) else 50.0,
         "prev_D": float(prev["D"]) if pd.notna(prev["D"]) else 50.0,
         "RSI": float(latest["RSI"]) if pd.notna(latest["RSI"]) else 50.0,
+        "MA5": ma5_val,
+        "above_ma5": price_val >= ma5_val,
         "MA": ma_val,
         "MA60": ma60_val,
         "MA200": ma200_val,
         "Upper": upper_val,
         "Lower": lower_val,
+        "vol_ratio_3d": vol_ratio_3d,
     }
 
 def get_weekly_indicators(
@@ -845,6 +861,8 @@ def get_weekly_indicators(
     weekly_ma = float(latest["MA"]) if pd.notna(latest["MA"]) else current_price
     weekly_upper = float(latest["Upper"]) if pd.notna(latest["Upper"]) else current_price
     weekly_lower = float(latest["Lower"]) if pd.notna(latest["Lower"]) else current_price
+    bb_width = weekly_upper - weekly_lower
+    weekly_pct_b = ((current_price - weekly_lower) / bb_width) if bb_width > 0 else 0.5
     bias_20w = ((current_price - weekly_ma) / weekly_ma) * 100 if weekly_ma > 0 else 0.0
 
     return {
@@ -859,6 +877,7 @@ def get_weekly_indicators(
         "weekly_MA": weekly_ma,
         "weekly_Upper": weekly_upper,
         "weekly_Lower": weekly_lower,
+        "weekly_pct_b": weekly_pct_b,
         "bias_20w": bias_20w,
         "high_52w": high_52w,
         "drop_from_high_pct": drop_from_high,
@@ -1058,6 +1077,10 @@ def evaluate_etf_entry(code: str, etf_meta: dict, indicators: dict, config: dict
     prev_daily_k = float(indicators.get("prev_daily_K", indicators.get("prev_K", daily_k)))
     prev_daily_d = float(indicators.get("prev_daily_D", indicators.get("prev_D", daily_d)))
     daily_rsi = float(indicators.get("daily_RSI", indicators.get("RSI", 50.0)))
+    ma5 = float(indicators.get("MA5", price))
+    above_ma5 = bool(indicators.get("above_ma5", price >= ma5))
+    vol_ratio_3d = float(indicators.get("vol_ratio_3d", 1.0))
+    weekly_pct_b = float(indicators.get("weekly_pct_b", 0.5))
     ma200 = indicators.get("MA200")
     below_ma200 = bool(ma200 is not None and ma200 > 0 and price < ma200)
     bias_200d = ((price - ma200) / ma200 * 100) if (ma200 and ma200 > 0) else None
@@ -1074,9 +1097,10 @@ def evaluate_etf_entry(code: str, etf_meta: dict, indicators: dict, config: dict
             multiplier = mult
             tier_action = desc
 
-    # 2. 四大進場策略檢驗（支援獨立開關與多指標共振）
+    # 2. 四大進場策略檢驗（支援獨立開關、布林 %B 極端區與多指標共振）
     triggered_strategies = []
     kd_triggered = False
+    weekly_kd_cross = False
     oversold_triggered = False
 
     if config.get("USE_KD_STRATEGY", True):
@@ -1110,6 +1134,11 @@ def evaluate_etf_entry(code: str, etf_meta: dict, indicators: dict, config: dict
                 f"週線跌破布林下軌 ({price:.2f} < {weekly_lower:.2f}，σ={bb_std})"
             )
             oversold_triggered = True
+        elif weekly_pct_b <= 0.08 and price < weekly_ma:
+            triggered_strategies.append(
+                f"週線貼近布林下軌極端區 (%B={weekly_pct_b * 100:.1f}% ≤ 8%，σ={bb_std})"
+            )
+            oversold_triggered = True
         elif bias_20w <= bias_20w_limit and daily_rsi <= 38.0:
             triggered_strategies.append(
                 f"20週均線深度負乖離 ({bias_20w:.1f}% ≤ {bias_20w_limit:.0f}%，日RSI:{daily_rsi:.1f})"
@@ -1134,20 +1163,37 @@ def evaluate_etf_entry(code: str, etf_meta: dict, indicators: dict, config: dict
             f"第{tier}層深度回檔確認 (-{drop_pct:.1f}%，位於20週線下且週RSI:{weekly_rsi:.1f})"
         )
 
-    # 3. 綜合進場評分 (0~100)
+    # 左側超跌 vs 右側止跌轉強判定 + 底部恐慌爆量換手偵測
+    if kd_triggered and (above_ma5 or weekly_kd_cross):
+        entry_style = "right_side"
+        style_label = "🚀 右側止跌轉強（已站上5日線或週KD轉折）"
+        execution_hint = "短線買盤開始承接，可依該層建議比例進場"
+    else:
+        entry_style = "left_side"
+        style_label = "🛡️ 左側超跌低接（尚未站回5日線）"
+        execution_hint = "建議將該層資金拆成 2 筆分批承接，降低接刀風險"
+
+    has_volume_capitulation = bool(vol_ratio_3d >= 1.8 and (price < weekly_ma or drop_pct >= tier1_pct))
+
+    # 3. 校準後綜合進場評分 (0~100)：估值位階(45) + 動能超賣(30) + 訊號與量能(25)
     valuation_score = min(35.0, (max(drop_pct, 0.0) / max(tier3_pct, 1.0)) * 35.0)
-    if below_ma200:
-        valuation_score += 5.0
+    if below_ma200 and bias_200d is not None:
+        valuation_score += 4.0 + min(6.0, abs(bias_200d) * 0.6)
 
     momentum_score = (
-        max(0.0, min(20.0, (50.0 - weekly_rsi) * 0.8))
-        + max(0.0, min(10.0, (45.0 - daily_rsi) * 0.5))
-        + max(0.0, min(5.0, (-bias_20w) * 0.5))
+        max(0.0, min(16.0, ((55.0 - weekly_rsi) / 23.0) * 16.0))
+        + max(0.0, min(8.0, ((52.0 - daily_rsi) / 24.0) * 8.0))
+        + max(0.0, min(6.0, (-bias_20w) * 0.5))
     )
 
-    trigger_score = (13.0 if kd_triggered else 0.0) + (12.0 if oversold_triggered else 0.0)
+    trigger_score = (
+        (11.0 + (2.0 if above_ma5 else 0.0) if kd_triggered else 0.0)
+        + (11.0 if oversold_triggered else 0.0)
+    )
     if not kd_triggered and not oversold_triggered and triggered_strategies:
-        trigger_score = 10.0
+        trigger_score = 12.0
+    if has_volume_capitulation:
+        trigger_score += 4.0
 
     entry_score = int(round(min(100.0, valuation_score + momentum_score + trigger_score)))
 
@@ -1176,6 +1222,13 @@ def evaluate_etf_entry(code: str, etf_meta: dict, indicators: dict, config: dict
         "observation_only": observation_only,
         "entry_score": entry_score,
         "score_label": score_label,
+        "entry_style": entry_style,
+        "style_label": style_label,
+        "execution_hint": execution_hint,
+        "above_ma5": above_ma5,
+        "weekly_pct_b": weekly_pct_b,
+        "vol_ratio_3d": vol_ratio_3d,
+        "has_volume_capitulation": has_volume_capitulation,
         "kd_limit": kd_limit,
         "rsi_limit": rsi_limit,
         "weekly_rsi": weekly_rsi,
@@ -1259,18 +1312,26 @@ def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state
         else (f"年線上方 ({eval_res['bias_200d']:+.1f}%)" if eval_res["bias_200d"] is not None else "年線資料不足")
     )
     tier_icons = {1: "💰", 2: "💰💰", 3: "💰💰💰"}.get(tier, "📋")
+    vol_line = (
+        f"📊 底部爆量換手：近 3 日最大量比 {eval_res['vol_ratio_3d']:.1f}x（≥ 1.8x 恐慌籌碼洗盤）\n"
+        if eval_res.get("has_volume_capitulation")
+        else ""
+    )
 
     msg = (
         f"{title}\n"
         f"━━━━━━━━━━━━━━━━\n"
         f"🏷️ 分組：{eval_res['group_label']}（第 1 層門檻 -{eval_res['tier1_pct']:.0f}%）\n"
         f"⭐ 進場評分：{eval_res['entry_score']} / 100（{eval_res['score_label']}）\n"
+        f"🧭 訊號屬性：{eval_res['style_label']}\n"
         f"🔔 觸發策略：{strategies_str}\n"
-        f"📊 多週期指標：週RSI {eval_res['weekly_rsi']:.1f}｜日RSI {eval_res['daily_rsi']:.1f}｜週KD {weekly_data['weekly_K']:.1f}/{weekly_data['weekly_D']:.1f}｜20週乖離 {eval_res['bias_20w']:+.1f}%｜{ma200_tag}\n"
+        f"📊 多週期指標：週RSI {eval_res['weekly_rsi']:.1f}｜日RSI {eval_res['daily_rsi']:.1f}｜週KD {weekly_data['weekly_K']:.1f}/{weekly_data['weekly_D']:.1f}｜週布林%B {eval_res['weekly_pct_b']*100:.0f}%｜20週乖離 {eval_res['bias_20w']:+.1f}%｜{ma200_tag}\n"
+        f"{vol_line}"
         f"📉 距 52 週高點：-{drop_pct:.1f}%（高點 {high_52w:.2f}）\n"
         f"⏱️ 冷卻期：{cooldown_note}\n"
         f"━━━━━━━━━━━━━━━━\n"
         f"💡 {tier_icons} {action_text}\n"
+        f"📌 操作建議：{eval_res['execution_hint']}\n"
         f"💲 目前價格：{price:.2f}\n"
         f"📅 本年度第 {trigger_count} 次觸發\n"
         f"⏰ {now_taipei().strftime('%Y-%m-%d %H:%M:%S')}"
@@ -1288,6 +1349,23 @@ def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state
     sig_state["cooldown_until"] = cooldown_end
 
     return messages
+
+def _merge_daily_into_weekly(weekly: dict, daily: dict) -> None:
+    """將日線動能、5日線、年線與量比欄位合併進週線資料字典，供統一評分引擎使用"""
+    if not weekly or not daily:
+        return
+    weekly.update({
+        "daily_K": daily["K"],
+        "daily_D": daily["D"],
+        "prev_daily_K": daily["prev_K"],
+        "prev_daily_D": daily["prev_D"],
+        "daily_RSI": daily["RSI"],
+        "MA5": daily["MA5"],
+        "above_ma5": daily["above_ma5"],
+        "MA60": daily["MA60"],
+        "MA200": daily["MA200"],
+        "vol_ratio_3d": daily["vol_ratio_3d"],
+    })
 
 def run_tracking_cycle(send_notifications: bool = True) -> dict:
     """執行一次完整的監控與分析循環（含併發鎖保護）"""
@@ -1336,17 +1414,7 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                 info = get_historical_and_indicators(meta["yf"], config, df_daily=daily_source, realtime_price=rt_price, trade_date=rt_date)
                 if info:
                     etf_daily[code] = info
-                    if weekly:
-                        # 將日線 RSI、KD、季線、年線併入 weekly dict，供進場引擎統一使用
-                        weekly.update({
-                            "daily_K": info["K"],
-                            "daily_D": info["D"],
-                            "prev_daily_K": info["prev_K"],
-                            "prev_daily_D": info["prev_D"],
-                            "daily_RSI": info["RSI"],
-                            "MA60": info["MA60"],
-                            "MA200": info["MA200"],
-                        })
+                    _merge_daily_into_weekly(weekly, info)
             except Exception as e:
                 print(f"[TRACKER ERROR] 獲取 {code} 日線指標失敗: {e}")
 
@@ -1407,13 +1475,19 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                         "weekly_RSI": weekly["weekly_RSI"],
                         "weekly_MA": weekly["weekly_MA"],
                         "weekly_Lower": weekly["weekly_Lower"],
+                        "weekly_pct_b": eval_res["weekly_pct_b"],
                         "bias_20w": eval_res["bias_20w"],
                         "bias_200d": eval_res["bias_200d"],
                         "below_ma200": eval_res["below_ma200"],
+                        "above_ma5": eval_res["above_ma5"],
+                        "vol_ratio_3d": eval_res["vol_ratio_3d"],
+                        "has_volume_capitulation": eval_res["has_volume_capitulation"],
                         "high_52w": weekly["high_52w"],
                         "drop_from_high_pct": weekly["drop_from_high_pct"],
                         "entry_score": eval_res["entry_score"],
                         "score_label": eval_res["score_label"],
+                        "entry_style": eval_res["entry_style"],
+                        "style_label": eval_res["style_label"],
                         "entry_tier": eval_res["tier"],
                         "observation_only": eval_res["observation_only"],
                         "triggered_strategies": eval_res["triggered_strategies"],
@@ -1494,16 +1568,7 @@ def run_daily_etf_analysis(force: bool = False, send_line: bool = True) -> dict:
             if not weekly:
                 continue
             daily = get_historical_and_indicators(meta["yf"], config, df_daily=weekly.get("df_daily"), realtime_price=rt_price, trade_date=rt_date)
-            if daily:
-                weekly.update({
-                    "daily_K": daily["K"],
-                    "daily_D": daily["D"],
-                    "prev_daily_K": daily["prev_K"],
-                    "prev_daily_D": daily["prev_D"],
-                    "daily_RSI": daily["RSI"],
-                    "MA60": daily["MA60"],
-                    "MA200": daily["MA200"],
-                })
+            _merge_daily_into_weekly(weekly, daily)
 
             eval_res = evaluate_etf_entry(code, meta, weekly, config)
             drop_pct = weekly["drop_from_high_pct"]
@@ -1544,6 +1609,8 @@ def run_daily_etf_analysis(force: bool = False, send_line: bool = True) -> dict:
                 "tier_label": tier_label,
                 "score": eval_res["entry_score"],
                 "score_label": eval_res["score_label"],
+                "entry_style": eval_res["entry_style"],
+                "has_volume_capitulation": eval_res["has_volume_capitulation"],
                 "actionable": eval_res["actionable"],
                 "triggered_strategies": eval_res["triggered_strategies"],
                 "theme": meta.get("theme", meta["name"])

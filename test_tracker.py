@@ -36,14 +36,18 @@ def _make_weekly_sample(**overrides):
         "weekly_MA": 106.0,
         "weekly_Upper": 114.0,
         "weekly_Lower": 98.0,
+        "weekly_pct_b": 0.125,
         "bias_20w": -5.66,
         "daily_K": 35.0,
         "daily_D": 38.0,
         "prev_daily_K": 36.0,
         "prev_daily_D": 37.0,
         "daily_RSI": 42.0,
+        "MA5": 101.0,
+        "above_ma5": False,
         "MA60": 105.0,
         "MA200": 104.0,
+        "vol_ratio_3d": 1.0,
         "kd_limit": 20.0,
         "bb_std": 2.0,
     }
@@ -172,6 +176,45 @@ def run_tests():
     eval_830 = evaluate_etf_entry("00830", ETF_LIST["00830"], w_00830_34, config)
     assert eval_830["tier"] == 3 and eval_830["actionable"], "緩跌 -34% 且處於週線下與低 RSI 應被辨識為第 3 層買點"
     assert "1.5 倍" not in eval_830["tier_action"], "高波動組不應出現矛盾的 1.5 倍建議"
+
+    # 案例 E：校準後 0050 第3層深跌＋年線下 (-22.8%, bias_200d -7.8%) 應評分 >= 65 (不再只有 60 分)
+    w_0050_t3 = _make_weekly_sample(
+        price=90.0,
+        high_52w=116.6,
+        drop_from_high_pct=22.81,
+        weekly_K=25.45,
+        weekly_D=29.34,
+        weekly_RSI=44.27,
+        daily_RSI=44.93,
+        weekly_MA=102.6,
+        weekly_Lower=88.0,
+        weekly_pct_b=0.14,
+        bias_20w=-12.27,
+        MA200=97.6,
+    )
+    eval_0050_t3 = evaluate_etf_entry("0050", ETF_LIST["0050"], w_0050_t3, config)
+    assert eval_0050_t3["entry_score"] >= 65, f"校準後第3層深跌應達優質加碼點(>=65)，實際={eval_0050_t3['entry_score']}"
+    assert eval_0050_t3["entry_style"] == "left_side"
+
+    # 案例 F：週布林 %B <= 8% 貼近下軌 + 爆量洗盤 + 站上 MA5 右側轉強
+    w_right_vol = _make_weekly_sample(
+        price=98.8,
+        high_52w=115.0,
+        drop_from_high_pct=14.1,
+        weekly_K=21.0,
+        weekly_D=19.5,
+        prev_weekly_K=17.0,
+        prev_weekly_D=20.0,
+        weekly_Lower=98.0,
+        weekly_Upper=114.0,
+        weekly_pct_b=0.05,
+        above_ma5=True,
+        vol_ratio_3d=2.2,
+    )
+    eval_rv = evaluate_etf_entry("0050", ETF_LIST["0050"], w_right_vol, config)
+    assert eval_rv["entry_style"] == "right_side" and eval_rv["has_volume_capitulation"]
+    assert any("%B=" in s for s in eval_rv["triggered_strategies"])
+    assert eval_rv["entry_score"] > eval_0050_t3["entry_score"] - 5
 
     print("=== 3. 測試大盤下跌警報回歸檢查 ===")
     res = check_market_drop(22700.0, 23000.0, state, config)
