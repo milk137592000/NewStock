@@ -19,6 +19,8 @@ document.addEventListener('DOMContentLoaded', () => {
     fetchConfig();
     fetchStatus();
     initSignalModal();
+    loadRadar80Plus(false);
+    document.getElementById('btn-refresh-radar')?.addEventListener('click', () => loadRadar80Plus(true));
     
     // 每 60 秒輪詢一次最新狀態 (因為後端有 1 分鐘快取，輪詢不會造成效能壓力)
     pollingInterval = setInterval(fetchStatus, 60000);
@@ -675,6 +677,91 @@ async function submitSignalResponse(action) {
     } catch (err) {
         console.error(err);
         showNotification('連線失敗，無法送出回覆。', 'error');
+    }
+}
+
+// 自動掃描並渲染「進場評分 80+」雷達區塊
+async function loadRadar80Plus(force = false) {
+    const badge = document.getElementById('radar-count-badge');
+    const metaText = document.getElementById('radar-meta-text');
+    const hitsEl = document.getElementById('radar-hits-container');
+    const nearEl = document.getElementById('radar-near-container');
+    const btn = document.getElementById('btn-refresh-radar');
+    if (!hitsEl) return;
+
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 掃描中...';
+    }
+    try {
+        const res = await fetch(`/api/radar/80plus?force=${force ? 1 : 0}`);
+        const json = await res.json();
+        if (!res.ok || !json.success || !json.data) {
+            hitsEl.innerHTML = '<div class="log-empty">雷達掃描失敗，請稍後重試。</div>';
+            return;
+        }
+        const d = json.data;
+        const hits = d.hits || [];
+        const near = d.near_hits || [];
+        if (badge) {
+            badge.textContent = hits.length > 0 ? `發現 ${hits.length} 檔 ≥ 80 分` : '目前無 ≥ 80 分';
+            badge.className = hits.length > 0 ? 'badge triggered' : 'badge';
+        }
+        if (metaText && d.scanned_at) {
+            const dt = new Date(d.scanned_at);
+            metaText.textContent = `已掃描 ${d.total_scanned || 0} 檔主流 ETF｜更新：${dt.toLocaleTimeString()}`;
+        }
+
+        if (hits.length === 0) {
+            hitsEl.innerHTML = '<div class="log-empty">目前市場暫無進場評分 ≥ 80 的標的，可參考下方 70~79 分候選名單。</div>';
+        } else {
+            hitsEl.innerHTML = hits.map(item => {
+                const grpClass = item.group === 'bond' ? 'group-bond' : (item.group === 'high_vol' ? 'group-high' : (item.group === 'low_vol' ? 'group-low' : 'group-mid'));
+                const strat = (item.triggered_strategies || []).slice(0, 2).join(' ／ ') || '深度回檔價值區';
+                const riskHtml = item.risk_note ? `<div class="radar-risk-note">${item.risk_note}</div>` : '';
+                const sourceTag = item.in_dashboard ? '<span class="card-tag group-mid">儀表板監控</span>' : `<span class="card-tag group-low">${item.source}</span>`;
+                return `
+                    <div class="radar-card">
+                        <div class="radar-card-top">
+                            <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+                                <span class="card-tag ${grpClass}">${item.group_label}</span>
+                                ${sourceTag}
+                            </div>
+                            <span class="radar-score-pill">🔥 ${item.score} / 100</span>
+                        </div>
+                        <div class="radar-card-name">${item.name} (${item.code})</div>
+                        <div class="radar-card-metrics">
+                            <span>市價 <b>$${item.price.toFixed(2)}</b></span>
+                            <span>距52週高 <b class="drop-value drop-severe">-${item.drop_pct.toFixed(1)}%</b></span>
+                            <span>週RSI <b>${item.weekly_rsi.toFixed(1)}</b></span>
+                            <span>第 <b>${item.tier}</b> 層</span>
+                        </div>
+                        <div class="radar-card-strat">${strat}</div>
+                        ${riskHtml}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        if (nearEl) {
+            if (near.length > 0) {
+                nearEl.style.display = 'flex';
+                nearEl.innerHTML = `<span class="radar-near-label">接近 80 分候選 (70~79)：</span>` + near.map(item => {
+                    const mark = item.in_dashboard ? '★' : '';
+                    return `<span class="radar-near-chip">${mark}${item.code} ${item.name} <b>${item.score}</b> (-${item.drop_pct.toFixed(1)}%)</span>`;
+                }).join('');
+            } else {
+                nearEl.style.display = 'none';
+            }
+        }
+    } catch (err) {
+        console.error('雷達掃描異常:', err);
+        hitsEl.innerHTML = '<div class="log-empty">連線雷達 API 失敗。</div>';
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fa-solid fa-radar"></i> 重新掃描';
+        }
     }
 }
 

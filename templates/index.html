@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/css/style.css?v=20">
+    <link rel="stylesheet" href="/static/css/style.css?v=21">
 </head>
 <body>
     <div class="app-container">
@@ -74,6 +74,22 @@
                             </div>
                         </div>
                     </div>
+                </div>
+
+                <!-- 進場評分 80+ 自動雷達（跨 39 檔台股主流 ETF 自動發掘） -->
+                <div class="radar-panel" id="radar-80plus-panel">
+                    <div class="radar-header">
+                        <div class="radar-title-wrap">
+                            <h3><i class="fa-solid fa-fire text-danger"></i> 進場評分 80+ 自動發掘雷達</h3>
+                            <span class="badge triggered" id="radar-count-badge">掃描中...</span>
+                            <span class="radar-meta" id="radar-meta-text">涵蓋儀表板＋觀察池＋主流市值/高股息/科技/債券 ETF</span>
+                        </div>
+                        <button type="button" id="btn-refresh-radar" class="btn btn-secondary" style="padding:0.35rem 0.75rem;font-size:0.82rem;"><i class="fa-solid fa-radar"></i> 重新掃描</button>
+                    </div>
+                    <div id="radar-hits-container" class="radar-grid">
+                        <div class="log-empty">正在自動掃描 39 檔台股主流 ETF 中...</div>
+                    </div>
+                    <div id="radar-near-container" class="radar-near-row" style="display:none;"></div>
                 </div>
 
                 <!-- 大盤與 ETF 焦點卡片 -->
@@ -739,6 +755,6 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=21"></script>
+    <script src="/static/js/app.js?v=22"></script>
 </body>
 </html>

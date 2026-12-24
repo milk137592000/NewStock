@@ -22,6 +22,7 @@ from tracker import (
     get_yahoo_chart_quote,
     get_merged_realtime,
     record_signal_response,
+    scan_radar_80plus,
     ETF_LIST,
     WATCHLIST_ETF,
     today_taipei,
@@ -468,6 +469,19 @@ def run_tests():
             assert res_s["confirmed_bought"] is False and res_s["cooldown_until"] == "" and res_s["response_status"] == "skipped"
         finally:
             _tr.STATE_FILE = orig_state_file
+
+    print("=== 9. 測試進場評分 80+ 自動雷達 ===")
+    fake_weekly = _make_weekly_sample(price=29.3, high_52w=52.8, drop_from_high_pct=44.5, weekly_RSI=31.9, daily_RSI=30.0, weekly_K=15.0, weekly_D=20.0, MA200=40.0)
+    fake_daily = {"K": 15.0, "D": 20.0, "prev_K": 18.0, "prev_D": 22.0, "RSI": 30.0, "MA5": 30.0, "above_ma5": False, "MA60": 36.0, "MA200": 40.0, "vol_ratio_3d": 1.2}
+    with patch("tracker.get_yahoo_tw_realtime", return_value={}), \
+         patch("tracker.get_weekly_indicators", return_value=dict(fake_weekly)), \
+         patch("tracker.get_historical_and_indicators", return_value=dict(fake_daily)):
+        radar = scan_radar_80plus(min_score=80, top_near=5)
+        assert radar["total_scanned"] >= 35
+        hit_codes = {h["code"] for h in radar["hits"]}
+        assert "00909" in hit_codes, "高波動深度超跌標的 00909 應被自動雷達抓到"
+        hit_909 = next(h for h in radar["hits"] if h["code"] == "00909")
+        assert hit_909["risk_note"] != "", "高波動主題型深度超跌應附上風險提醒"
 
     print("\n所有測試皆通過！")
 

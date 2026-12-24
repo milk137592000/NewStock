@@ -12,7 +12,7 @@ from tracker import (
     run_tracking_cycle, get_env_config, send_line_message, send_discord_message,
     get_historical_and_indicators, now_taipei, ETF_LIST, GROUP_LABELS,
     run_biweekly_etf_analysis, WATCHLIST_ETF, sanitize_json_data,
-    record_signal_response
+    record_signal_response, scan_radar_80plus
 )
 from portfolio import (
     load_portfolio, save_portfolio, analyze_portfolio, parse_batch_holdings_text
@@ -38,6 +38,9 @@ app.add_middleware(
 CACHE_DURATION = timedelta(seconds=20)
 last_fetch_time = None
 cached_data = None
+RADAR_CACHE_DURATION = timedelta(minutes=20)
+radar_last_fetch = None
+radar_cached_data = None
 
 # 目錄結構定義
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -338,6 +341,26 @@ async def get_chart_data(symbol: str):
         return {"success": True, "symbol": symbol, "data": sanitize_json_data(chart_data)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"讀取圖表數據失敗: {e}")
+
+@app.get("/api/radar/80plus")
+def get_radar_80plus(force: int = 0, min_score: int = 80):
+    """自動掃描台股主流 ETF 並回傳進場評分 >= min_score 的標的（含 20 分鐘快取避免頻繁打 Yahoo）"""
+    global radar_last_fetch, radar_cached_data
+    now = now_taipei()
+    if (
+        force != 1
+        and radar_cached_data
+        and radar_last_fetch
+        and radar_cached_data.get("min_score") == min_score
+        and (now - radar_last_fetch) < RADAR_CACHE_DURATION
+    ):
+        return {"success": True, "cached": True, "data": radar_cached_data}
+    try:
+        radar_cached_data = scan_radar_80plus(min_score=min_score)
+        radar_last_fetch = now
+        return {"success": True, "cached": False, "data": radar_cached_data}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"掃描 80+ 雷達失敗: {e}")
 
 @app.get("/api/analysis/biweekly")
 def get_biweekly_analysis():

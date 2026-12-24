@@ -393,6 +393,116 @@ body {
 .drop-value.drop-high { color: #fb923c; }
 .drop-value.drop-severe { color: #f87171; }
 
+/* 進場評分 80+ 自動雷達區塊 */
+.radar-panel {
+    background: linear-gradient(135deg, rgba(239, 68, 68, 0.08), rgba(245, 158, 11, 0.06));
+    border: 1px solid rgba(251, 146, 60, 0.35);
+    border-radius: 16px;
+    padding: 1.15rem 1.25rem;
+    margin-bottom: 1.5rem;
+}
+.radar-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.85rem;
+}
+.radar-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+}
+.radar-title-wrap h3 {
+    margin: 0;
+    font-size: 1.05rem;
+}
+.radar-meta {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+.radar-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 0.9rem;
+}
+.radar-card {
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(248, 113, 113, 0.4);
+    border-radius: 12px;
+    padding: 0.95rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+.radar-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.4rem;
+}
+.radar-score-pill {
+    background: rgba(239, 68, 68, 0.22);
+    border: 1px solid rgba(248, 113, 113, 0.55);
+    color: #fca5a5;
+    border-radius: 999px;
+    padding: 0.18rem 0.6rem;
+    font-weight: 700;
+    font-size: 0.82rem;
+    white-space: nowrap;
+}
+.radar-card-name {
+    font-weight: 600;
+    font-size: 1rem;
+    color: #f8fafc;
+}
+.radar-card-metrics {
+    font-size: 0.82rem;
+    color: #cbd5e1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.85rem;
+}
+.radar-card-strat {
+    font-size: 0.78rem;
+    color: #94a3b8;
+    line-height: 1.45;
+}
+.radar-risk-note {
+    font-size: 0.78rem;
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    border-radius: 8px;
+    padding: 0.4rem 0.55rem;
+    line-height: 1.4;
+}
+.radar-near-row {
+    margin-top: 0.85rem;
+    padding-top: 0.75rem;
+    border-top: 1px dashed rgba(255, 255, 255, 0.12);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.8rem;
+}
+.radar-near-label {
+    color: #94a3b8;
+    font-weight: 600;
+    margin-right: 0.2rem;
+}
+.radar-near-chip {
+    background: rgba(148, 163, 184, 0.12);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    color: #e2e8f0;
+    border-radius: 999px;
+    padding: 0.2rem 0.6rem;
+    white-space: nowrap;
+}
+
 /* 卡片下方回報加碼按鈕與彈窗 */
 .card-action-row {
     display: flex;
