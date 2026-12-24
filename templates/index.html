@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/css/style.css?v=19">
+    <link rel="stylesheet" href="/static/css/style.css?v=20">
 </head>
 <body>
     <div class="app-container">
@@ -58,8 +58,8 @@
                         <div class="legend-group">
                             <span class="legend-group-label">進場訊號燈號</span>
                             <div class="legend-items">
-                                <span class="legend-chip"><span class="signal-badge buy legend-pill">買進訊號・第X層 (右側轉強 / 左側分批)</span> 已達跌幅門檻＋指標觸發（當日觸發也會維持綠燈）</span>
-                                <span class="legend-chip"><span class="signal-badge watch legend-pill">買點維持（通知冷卻中）/ 偏低觀察</span> 20交易日內已推播過避免洗版（尚未買過仍可分批），或跌幅未達第1層</span>
+                                <span class="legend-chip"><span class="signal-badge buy legend-pill">買進訊號・第X層 (右側轉強 / 左側分批)</span> 已達門檻＋指標觸發，且尚未確認加碼（不鎖冷卻期）</span>
+                                <span class="legend-chip"><span class="signal-badge watch legend-pill">已確認加碼（冷卻至日期）/ 偏低觀察</span> 僅在你回報「已加碼」後才鎖 20 交易日冷卻；或跌幅未達第1層</span>
                                 <span class="legend-chip"><span class="signal-badge legend-pill">無訊號</span> 正常水位（債券防禦組採年線/20週線獨立評分，不套用股票大跌門檻）</span>
                             </div>
                         </div>
@@ -710,6 +710,35 @@
             </section>
         </main>
     </div>
-    <script src="/static/js/app.js?v=20"></script>
+
+    <!-- 回報是否已加碼 Modal（支援從卡片按鈕或 Discord 連結 ?confirm=00878 開啟） -->
+    <div id="signal-modal" class="modal-backdrop" style="display:none;">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 id="sig-modal-title">回報加碼狀態</h3>
+                <button type="button" id="sig-modal-close" class="modal-close" aria-label="關閉"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div id="sig-modal-summary" class="modal-summary">載入中...</div>
+            <div class="form-group">
+                <label for="sig-modal-shares">本次加碼股數（選「已加碼」必填）</label>
+                <input type="number" id="sig-modal-shares" placeholder="例：500" step="any" min="0">
+            </div>
+            <div class="form-group">
+                <label for="sig-modal-price">成交均價（選填，預設帶入目前市價）</label>
+                <input type="number" id="sig-modal-price" placeholder="選填" step="any" min="0">
+            </div>
+            <label class="checkbox-container" style="font-size:0.86rem;margin-top:0.25rem;">
+                <input type="checkbox" id="sig-modal-add-portfolio" checked>
+                <span class="checkmark"></span>
+                同時將本次加碼股數加入「我的持股」
+            </label>
+            <div class="modal-actions">
+                <button type="button" id="sig-modal-skip" class="btn btn-secondary"><i class="fa-solid fa-pause"></i> 沒有加碼（維持買點）</button>
+                <button type="button" id="sig-modal-bought" class="btn btn-primary"><i class="fa-solid fa-check"></i> 確認已加碼</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/app.js?v=21"></script>
 </body>
 </html>

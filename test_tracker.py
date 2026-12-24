@@ -21,6 +21,7 @@ from tracker import (
     get_yahoo_tw_realtime,
     get_yahoo_chart_quote,
     get_merged_realtime,
+    record_signal_response,
     ETF_LIST,
     WATCHLIST_ETF,
     today_taipei,
@@ -118,7 +119,7 @@ def run_tests():
     assert len(msgs0) == 0, "Tier 0 僅觀察，不應發送買進通知"
     assert state["signals_notified"]["00646"]["cooldown_until"] == "", "Tier 0 不得鎖定冷卻期"
 
-    # 案例 B：中波動組 0050 回檔 12.5% (第1層) + 週 KD 低檔金叉 -> 觸發並鎖定第 1 層冷卻
+    # 案例 B：中波動組 0050 回檔 12.5% (第1層) + 週 KD 低檔金叉 -> 觸發通知（附燈號說明與回覆連結），且尚未回覆前不鎖 28 天冷卻期
     w_0050_t1 = _make_weekly_sample(
         price=102.0,
         high_52w=116.6,
@@ -133,15 +134,25 @@ def run_tests():
     msgs_t1 = check_etf_signals_weekly("0050", ETF_LIST["0050"], w_0050_t1, state, config)
     assert len(msgs_t1) == 1, "第 1 層應觸發進場通知"
     assert state["signals_notified"]["0050"]["last_trigger_tier"] == 1
+    assert state["signals_notified"]["0050"]["response_status"] == "pending"
+    assert state["signals_notified"]["0050"]["cooldown_until"] == "", "未回覆前不可擅自鎖定 28 天冷卻期"
     assert "0.5 倍" in msgs_t1[0]
+    assert "燈號說明" in msgs_t1[0] and "?confirm=0050" in msgs_t1[0]
 
     # 同天再次呼叫應去重
     assert len(check_etf_signals_weekly("0050", ETF_LIST["0050"], w_0050_t1, state, config)) == 0
 
-    # 案例 C：冷卻期內若隔天續跌擴大到第 2 層 (-18.0%) -> 階梯升級解鎖
+    # 模擬使用者回覆「已加碼 500 股」→ 鎖定 28 天冷卻期
     yesterday_str = (today_taipei() - timedelta(days=2)).isoformat()
+    state["signals_notified"]["0050"]["confirmed_bought"] = True
+    state["signals_notified"]["0050"]["response_status"] = "bought"
+    state["signals_notified"]["0050"]["cooldown_until"] = (today_taipei() + timedelta(days=26)).isoformat()
     state["signals_notified"]["0050"]["last_notified_date"] = yesterday_str
     state["signals_notified"]["0050"]["last_trigger_date"] = yesterday_str
+    # 同層級已確認加碼冷卻中 → 靜音不再催買
+    assert len(check_etf_signals_weekly("0050", ETF_LIST["0050"], w_0050_t1, state, config)) == 0
+
+    # 案例 C：冷卻期內若隔天續跌擴大到第 2 層 (-18.0%) -> 階梯升級解鎖
     w_0050_t2 = _make_weekly_sample(
         price=95.6,
         high_52w=116.6,
@@ -156,12 +167,23 @@ def run_tests():
     assert len(msgs_t2) == 1 and "階梯升級" in msgs_t2[0], "跌入更高加碼層級應解鎖階梯補買通知"
     assert "階梯補買" in msgs_t2[0] and "不建議重複加碼" not in msgs_t2[0]
     assert state["signals_notified"]["0050"]["last_trigger_tier"] == 2
+    assert state["signals_notified"]["0050"]["response_status"] == "pending"
 
-    # 冷卻期內若隔天維持在同層級（未跌入第 3 層），應直接靜音，不再發送互相矛盾的提醒
+    # 若回覆已加碼第 2 層，隔天維持在同層級應靜音
+    state["signals_notified"]["0050"]["confirmed_bought"] = True
+    state["signals_notified"]["0050"]["cooldown_until"] = (today_taipei() + timedelta(days=26)).isoformat()
     state["signals_notified"]["0050"]["last_notified_date"] = yesterday_str
     state["signals_notified"]["0050"]["last_trigger_date"] = yesterday_str
     msgs_same_tier_cooldown = check_etf_signals_weekly("0050", ETF_LIST["0050"], w_0050_t2, state, config)
-    assert len(msgs_same_tier_cooldown) == 0, "冷卻期同層級不應發送矛盾的買進建議通知"
+    assert len(msgs_same_tier_cooldown) == 0, "已確認加碼冷卻期同層級不應發送矛盾通知"
+
+    # 測試未回覆／未加碼且已滿 3 天 -> 溫和提醒「買點持續提醒」
+    state["signals_notified"]["0050"]["confirmed_bought"] = False
+    state["signals_notified"]["0050"]["response_status"] = "skipped"
+    state["signals_notified"]["0050"]["cooldown_until"] = ""
+    state["signals_notified"]["0050"]["last_notified_date"] = (today_taipei() - timedelta(days=4)).isoformat()
+    msgs_remind = check_etf_signals_weekly("0050", ETF_LIST["0050"], w_0050_t2, state, config)
+    assert len(msgs_remind) == 1 and "買點持續提醒" in msgs_remind[0]
 
     # 案例 D：高波動組 00830 在 -12% 時屬正常波動 (Tier 0)，必須 >= 15% 才入第 1 層；>= 30% 第 3 層顯示無矛盾 1.0 倍上限
     w_00830_12 = _make_weekly_sample(drop_from_high_pct=12.0, weekly_RSI=31.0)
@@ -433,6 +455,19 @@ def run_tests():
     ev_bond_dip = evaluate_etf_entry("00933B", ETF_LIST["00933B"], bond_dip, config)
     assert ev_bond_dip["tier"] == 2 and ev_bond_dip["actionable"]
     assert ev_bond_dip["entry_score"] >= 75, f"債券折價區評分應 >= 75，實際 {ev_bond_dip['entry_score']}"
+
+    # 測試 record_signal_response (使用暫存檔不汙染正式 state.json)
+    import tempfile, os, tracker as _tr
+    with tempfile.TemporaryDirectory() as td:
+        orig_state_file = _tr.STATE_FILE
+        try:
+            _tr.STATE_FILE = os.path.join(td, "state.json")
+            res_b = record_signal_response("00878", "bought", shares=500, price=27.65)
+            assert res_b["confirmed_bought"] is True and res_b["last_bought_shares"] == 500.0 and res_b["cooldown_until"] != ""
+            res_s = record_signal_response("00878", "skipped")
+            assert res_s["confirmed_bought"] is False and res_s["cooldown_until"] == "" and res_s["response_status"] == "skipped"
+        finally:
+            _tr.STATE_FILE = orig_state_file
 
     print("\n所有測試皆通過！")
 

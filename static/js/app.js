@@ -6,7 +6,11 @@ let kdChartInstance = null;
 let portfolioChartInstance = null;
 let pollingInterval = null;
 let currentHoldings = [];
+let latestEtfInfo = {};
+let activeModalCode = '';
+let confirmParamHandled = false;
 const PORTFOLIO_STORAGE_KEY = 'tw_tracker_portfolio_v1';
+const SIGNAL_ACTIONS_KEY = 'tw_tracker_signal_actions_v1';
 
 // 頁面載入完成後初始化
 document.addEventListener('DOMContentLoaded', () => {
@@ -14,6 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initEventListeners();
     fetchConfig();
     fetchStatus();
+    initSignalModal();
     
     // 每 60 秒輪詢一次最新狀態 (因為後端有 1 分鐘快取，輪詢不會造成效能壓力)
     pollingInterval = setInterval(fetchStatus, 60000);
@@ -387,10 +392,20 @@ async function fetchStatus() {
         
         // 渲染所有 ETF 卡片
         const etfInfo = result.etf_info || {};
+        latestEtfInfo = etfInfo;
         const etfIds = ['0050', '00646', '00692', '00850', '00662', '00830', '00878', '00713', '00916', '00858', '00933B', '00772B', '00719B'];
         etfIds.forEach(id => {
             updateEtfCard(id, etfInfo[id], result.state?.yesterday_close);
         });
+
+        // 若從 Discord 連結 ?confirm=00878 進來，自動彈出回報視窗
+        if (!confirmParamHandled) {
+            const urlCode = new URLSearchParams(window.location.search).get('confirm');
+            if (urlCode && etfIds.includes(urlCode.toUpperCase())) {
+                confirmParamHandled = true;
+                openSignalModal(urlCode.toUpperCase());
+            }
+        }
         
         // 渲染通知紀錄
         updateNotificationsLog(result.notified_messages, result.state?.date);
@@ -443,13 +458,34 @@ function updateEtfCard(id, etfData, refClose) {
         }
     }
     
-    // 通知冷卻期狀態（避免誤導為系統認定使用者已買進）
+    // 合併本機 localStorage 的使用者回覆狀態（防 Render 免費方案重啟清除 state.json）
+    const localReply = getLocalSignalReply(id);
+    let effectiveConfirmedBought = Boolean(etfData.confirmed_bought);
+    let effectiveCooldownUntil = etfData.cooldown_until || '';
+    let effectiveRespStatus = etfData.response_status || '';
+    let effectiveBoughtShares = Number(etfData.last_bought_shares || 0);
+    const todayIso = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    if (!effectiveRespStatus && localReply) {
+        effectiveRespStatus = localReply.action === 'bought' ? 'bought' : 'skipped';
+        if (localReply.action === 'bought' && localReply.cooldown_until && todayIso <= localReply.cooldown_until) {
+            effectiveConfirmedBought = true;
+            effectiveCooldownUntil = localReply.cooldown_until;
+            effectiveBoughtShares = Number(localReply.shares || 0);
+        }
+    }
+    const effectiveCoolingHold = Boolean(effectiveConfirmedBought && effectiveCooldownUntil && todayIso <= effectiveCooldownUntil && etfData.entry_tier >= 1 && !etfData.signal);
+
+    // 狀態列：嚴格依據「使用者實際是否回覆已加碼」顯示
     if (cooldownEl) {
-        if (etfData.triggered_today) {
-            cooldownEl.innerHTML = `<i class="fa-solid fa-bell"></i> 今日已推播（至 ${etfData.cooldown_until || '?'} 前不重複通知）`;
+        if (effectiveConfirmedBought && effectiveCooldownUntil && todayIso <= effectiveCooldownUntil) {
+            const shTxt = effectiveBoughtShares > 0 ? ` ${effectiveBoughtShares} 股` : '';
+            cooldownEl.innerHTML = `<i class="fa-solid fa-circle-check"></i> 已確認加碼${shTxt}（冷卻至 ${effectiveCooldownUntil}）`;
             cooldownEl.className = 'cooldown-status ready';
-        } else if (etfData.in_cooldown) {
-            cooldownEl.innerHTML = `<i class="fa-solid fa-clock"></i> 通知冷卻至 ${etfData.cooldown_until || '?'}（已買過則暫緩）`;
+        } else if (effectiveRespStatus === 'skipped' && (etfData.signal || etfData.entry_tier >= 1)) {
+            cooldownEl.innerHTML = `<i class="fa-solid fa-pause"></i> 已回報未加碼（不鎖冷卻，買點維持中）`;
+            cooldownEl.className = 'cooldown-status cooling';
+        } else if (etfData.signal || effectiveRespStatus === 'pending' || etfData.triggered_today) {
+            cooldownEl.innerHTML = `<i class="fa-solid fa-question-circle"></i> 尚未回覆是否加碼（不鎖冷卻期）`;
             cooldownEl.className = 'cooldown-status cooling';
         } else {
             cooldownEl.innerHTML = '<i class="fa-solid fa-check-circle"></i> 無通知冷卻';
@@ -466,15 +502,15 @@ function updateEtfCard(id, etfData, refClose) {
     
     // 進場訊號 Badge
     if (badgeEl) {
-        if (etfData.signal) {
+        if (effectiveConfirmedBought && effectiveCooldownUntil && todayIso <= effectiveCooldownUntil) {
+            const tierTag = etfData.entry_tier ? `・第${etfData.entry_tier}層` : '';
+            badgeEl.className = 'signal-badge watch';
+            badgeEl.textContent = `已確認加碼${tierTag} (冷卻中)`;
+        } else if (etfData.signal && !effectiveCoolingHold) {
             const tierTag = etfData.entry_tier ? `・第${etfData.entry_tier}層` : '';
             const styleTag = etfData.entry_style === 'right_side' ? ' (右側轉強)' : (etfData.entry_style === 'left_side' ? ' (左側分批)' : '');
             badgeEl.className = 'signal-badge buy';
             badgeEl.textContent = `買進訊號${tierTag}${styleTag}`;
-        } else if (etfData.cooling_hold) {
-            const tierTag = etfData.entry_tier ? `・第${etfData.entry_tier}層` : '';
-            badgeEl.className = 'signal-badge watch';
-            badgeEl.textContent = `買點維持${tierTag} (通知冷卻中)`;
         } else if (etfData.observation_only) {
             badgeEl.className = 'signal-badge watch';
             badgeEl.textContent = '偏低觀察 (未達第1層跌幅)';
@@ -482,6 +518,163 @@ function updateEtfCard(id, etfData, refClose) {
             badgeEl.className = 'signal-badge';
             badgeEl.textContent = '無訊號';
         }
+    }
+
+    // 在卡片底部動態附上「回報是否加碼」按鈕
+    const footer = badgeEl ? badgeEl.closest('.card-footer') : null;
+    if (footer) {
+        let replyBtn = footer.querySelector('.btn-reply-signal');
+        if (!replyBtn) {
+            const row = document.createElement('div');
+            row.className = 'card-action-row';
+            replyBtn = document.createElement('button');
+            replyBtn.type = 'button';
+            replyBtn.className = 'btn-reply-signal';
+            replyBtn.addEventListener('click', () => openSignalModal(id));
+            row.appendChild(replyBtn);
+            footer.appendChild(row);
+        }
+        const needsReply = Boolean(etfData.signal && !effectiveConfirmedBought);
+        replyBtn.classList.toggle('needs-reply', needsReply);
+        replyBtn.innerHTML = effectiveConfirmedBought
+            ? `<i class="fa-solid fa-pen"></i> 修改加碼紀錄`
+            : (needsReply ? `<i class="fa-solid fa-reply"></i> 回報是否已加碼` : `<i class="fa-solid fa-plus"></i> 記錄加碼`);
+    }
+}
+
+function getLocalSignalReply(code) {
+    try {
+        const all = JSON.parse(localStorage.getItem(SIGNAL_ACTIONS_KEY) || '{}');
+        return all[code] || null;
+    } catch {
+        return null;
+    }
+}
+
+function saveLocalSignalReply(code, data) {
+    try {
+        const all = JSON.parse(localStorage.getItem(SIGNAL_ACTIONS_KEY) || '{}');
+        all[code] = data;
+        localStorage.setItem(SIGNAL_ACTIONS_KEY, JSON.stringify(all));
+    } catch {
+        // ignore storage quota errors
+    }
+}
+
+function initSignalModal() {
+    const modal = document.getElementById('signal-modal');
+    if (!modal) return;
+    document.getElementById('sig-modal-close')?.addEventListener('click', () => {
+        modal.style.display = 'none';
+    });
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.style.display = 'none';
+    });
+    document.getElementById('sig-modal-skip')?.addEventListener('click', () => submitSignalResponse('skipped'));
+    document.getElementById('sig-modal-bought')?.addEventListener('click', () => submitSignalResponse('bought'));
+}
+
+function openSignalModal(code) {
+    const modal = document.getElementById('signal-modal');
+    if (!modal) return;
+    activeModalCode = code;
+    const d = latestEtfInfo[code] || {};
+    const titleEl = document.getElementById('sig-modal-title');
+    const summaryEl = document.getElementById('sig-modal-summary');
+    const sharesEl = document.getElementById('sig-modal-shares');
+    const priceEl = document.getElementById('sig-modal-price');
+    const nameEl = document.querySelector(`#card-${code} .symbol-name`);
+    const labelName = nameEl ? nameEl.textContent : code;
+
+    if (titleEl) titleEl.textContent = `回報 ${code} 加碼狀態`;
+    if (summaryEl) {
+        const tierTxt = d.entry_tier ? `第 ${d.entry_tier} 層` : '目前未達加碼層級';
+        const scoreTxt = d.entry_score !== undefined ? `${d.entry_score}/100（${d.score_label || ''}）` : '--';
+        const statusTxt = d.confirmed_bought
+            ? `已確認加碼 ${d.last_bought_shares || 0} 股（冷卻至 ${d.cooldown_until || '?'}）`
+            : (d.response_status === 'skipped' ? '先前已回報未加碼（買點維持中）' : '尚未回覆（系統不鎖定冷卻期）');
+        summaryEl.innerHTML = `
+            <div><b>標的：</b>${labelName}</div>
+            <div><b>目前市價：</b>$${d.price ? d.price.toFixed(2) : '--'}｜<b>層級：</b>${tierTxt}</div>
+            <div><b>進場評分：</b>${scoreTxt}</div>
+            <div><b>目前狀態：</b>${statusTxt}</div>
+        `;
+    }
+    if (sharesEl) sharesEl.value = '';
+    if (priceEl) priceEl.value = d.price ? d.price.toFixed(2) : '';
+    modal.style.display = 'flex';
+}
+
+async function submitSignalResponse(action) {
+    if (!activeModalCode) return;
+    const sharesVal = parseFloat(document.getElementById('sig-modal-shares')?.value || '0');
+    const priceVal = parseFloat(document.getElementById('sig-modal-price')?.value || '0');
+    const addPf = Boolean(document.getElementById('sig-modal-add-portfolio')?.checked);
+
+    if (action === 'bought' && (!sharesVal || sharesVal <= 0)) {
+        showNotification('請輸入本次加碼的股數（大於 0）。', 'error');
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/signal/respond', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                code: activeModalCode,
+                action,
+                shares: action === 'bought' ? sharesVal : 0,
+                price: priceVal > 0 ? priceVal : null,
+                add_to_portfolio: addPf,
+            }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+            showNotification(json.detail || '回報失敗，請稍後再試。', 'error');
+            return;
+        }
+        saveLocalSignalReply(activeModalCode, {
+            action,
+            shares: action === 'bought' ? sharesVal : 0,
+            price: priceVal > 0 ? priceVal : null,
+            cooldown_until: json.signal_state?.cooldown_until || '',
+            updated_at: new Date().toISOString(),
+        });
+        // 若同時新增進持股，同步更新瀏覽器 localStorage 的持股清單
+        if (action === 'bought' && addPf && sharesVal > 0) {
+            try {
+                const rawPf = localStorage.getItem(PORTFOLIO_STORAGE_KEY);
+                const parsedPf = rawPf ? JSON.parse(rawPf) : { holdings: [], profile: 'balanced' };
+                const list = Array.isArray(parsedPf.holdings) ? parsedPf.holdings : [];
+                const idx = list.findIndex(x => (x.code || '').toUpperCase() === activeModalCode);
+                if (idx >= 0) {
+                    const oldSh = Number(list[idx].shares || 0);
+                    const newSh = oldSh + sharesVal;
+                    if (list[idx].avg_cost && priceVal > 0) {
+                        list[idx].avg_cost = Number(((oldSh * Number(list[idx].avg_cost) + sharesVal * priceVal) / newSh).toFixed(4));
+                    } else if (!list[idx].avg_cost && priceVal > 0) {
+                        list[idx].avg_cost = priceVal;
+                    }
+                    list[idx].shares = newSh;
+                } else {
+                    list.push({ code: activeModalCode, shares: sharesVal, avg_cost: priceVal > 0 ? priceVal : null });
+                }
+                parsedPf.holdings = list;
+                localStorage.setItem(PORTFOLIO_STORAGE_KEY, JSON.stringify(parsedPf));
+            } catch {
+                // ignore
+            }
+        }
+        document.getElementById('signal-modal').style.display = 'none';
+        showNotification(json.message || '已更新狀態！', 'success');
+        // 移除網址上的 ?confirm=... 避免重新整理重複跳出
+        if (window.location.search.includes('confirm=')) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+        }
+        fetchStatus();
+    } catch (err) {
+        console.error(err);
+        showNotification('連線失敗，無法送出回覆。', 'error');
     }
 }
 

@@ -39,6 +39,7 @@ def get_env_config():
         "DISCORD_PROXY_URL": os.getenv("DISCORD_PROXY_URL", "").strip().rstrip("/"),
         "LINE_CHANNEL_ACCESS_TOKEN": os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "").strip(),
         "LINE_USER_ID": os.getenv("LINE_USER_ID", "").strip(),
+        "APP_BASE_URL": os.getenv("APP_BASE_URL", "https://newstock-kmju.onrender.com").strip().rstrip("/"),
         "DROP_THRESHOLD": float(os.getenv("DROP_THRESHOLD", 500)),
         "DROP_STEP": float(os.getenv("DROP_STEP", 100)),
         "USE_KD_STRATEGY": int(os.getenv("USE_KD_STRATEGY", 1)) == 1,
@@ -351,7 +352,12 @@ def load_state() -> dict:
         "last_trigger_tier": 0,
         "last_trigger_drop_pct": 0.0,
         "cooldown_until": "",
-        "trigger_count_this_year": 0
+        "trigger_count_this_year": 0,
+        "response_status": "",       # "" | "pending" | "bought" | "skipped"
+        "confirmed_bought": False,
+        "last_bought_date": "",
+        "last_bought_shares": 0.0,
+        "last_bought_price": None,
     }
     default_state = {
         "date": "",
@@ -1221,6 +1227,7 @@ def check_market_drop(
             f"📊 當前大盤指數：{current_index:.2f}\n"
             f"↩️ 昨日收盤指數：{y_close:.2f}\n"
             f"🏔️ 波段最高指數：{wave_high:.2f}\n"
+            f"🎨 燈號說明：🔴 紅卡＝大盤警報｜+ 為上漲、- 為下跌\n"
             f"⏰ 觸發時間：{time_str}"
         )
         messages.append(msg)
@@ -1235,6 +1242,7 @@ def check_market_drop(
             f"📊 當前大盤指數：{current_index:.2f}\n"
             f"↩️ 昨日收盤指數：{y_close:.2f}\n"
             f"🏔️ 波段最高指數：{wave_high:.2f}\n"
+            f"🎨 燈號說明：🔴 紅卡＝大盤警報｜+ 為上漲、- 為下跌\n"
             f"⏰ 觸發時間：{time_str}"
         )
         messages.append(msg)
@@ -1249,6 +1257,7 @@ def check_market_drop(
             f"📊 當前大盤指數：{current_index:.2f}\n"
             f"↩️ 昨日收盤指數：{y_close:.2f}\n"
             f"🏔️ 波段最高指數：{wave_high:.2f}\n"
+            f"🎨 燈號說明：🔴 紅卡＝大盤警報｜+ 為上漲、- 為下跌\n"
             f"⏰ 觸發時間：{time_str}"
         )
         messages.append(msg)
@@ -1511,10 +1520,67 @@ def evaluate_etf_entry(code: str, etf_meta: dict, indicators: dict, config: dict
         "below_ma200": below_ma200,
     }
 
-def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state: dict, config: dict) -> list:
-    """用多週期指標檢查 ETF 進場訊號（含 Tier-0 保護 + 階梯突破冷卻期 + 嚴格去重）"""
-    name = etf_meta["name"]
+def record_signal_response(
+    code: str,
+    action: str,
+    shares: float = 0.0,
+    price: float | None = None,
+) -> dict:
+    """依據使用者實際回覆更新訊號狀態與冷卻期：
+    - bought：確認已加碼 → 鎖定 20 交易日（28 天）冷卻保護，避免重複催買
+    - skipped：明確未加碼（或尚未加碼）→ 清除冷卻期，買點持續維持
+    - reset：重設為等待回覆狀態
+    """
+    code = (code or "").strip().upper()
+    action = (action or "").strip().lower()
     today_str = today_taipei().isoformat()
+
+    with _TRACKING_LOCK:
+        state = load_state()
+        sig_map = state.setdefault("signals_notified", {})
+        sig_state = sig_map.get(code)
+        if not isinstance(sig_state, dict):
+            sig_state = {
+                "last_trigger_date": "",
+                "last_notified_date": "",
+                "last_cooldown_notified_week": "",
+                "last_trigger_tier": 0,
+                "last_trigger_drop_pct": 0.0,
+                "cooldown_until": "",
+                "trigger_count_this_year": 0,
+                "response_status": "",
+                "confirmed_bought": False,
+                "last_bought_date": "",
+                "last_bought_shares": 0.0,
+                "last_bought_price": None,
+            }
+            sig_map[code] = sig_state
+
+        if action == "bought":
+            cooldown_end = (now_taipei() + timedelta(days=28)).date().isoformat()
+            sig_state["response_status"] = "bought"
+            sig_state["confirmed_bought"] = True
+            sig_state["last_bought_date"] = today_str
+            sig_state["last_bought_shares"] = float(shares or 0.0)
+            sig_state["last_bought_price"] = float(price) if (price is not None and float(price) > 0) else None
+            sig_state["cooldown_until"] = cooldown_end
+        elif action in ("skipped", "not_bought"):
+            sig_state["response_status"] = "skipped"
+            sig_state["confirmed_bought"] = False
+            sig_state["cooldown_until"] = ""
+        else:
+            sig_state["response_status"] = "pending"
+            sig_state["confirmed_bought"] = False
+            sig_state["cooldown_until"] = ""
+
+        save_state(state)
+        return dict(sig_state)
+
+def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state: dict, config: dict) -> list:
+    """用多週期指標檢查 ETF 進場訊號（含 Tier-0 保護 + 依使用者回覆決定是否鎖冷卻期 + 嚴格去重）"""
+    name = etf_meta["name"]
+    today_dt = today_taipei()
+    today_str = today_dt.isoformat()
     messages = []
 
     # 確保 signals_notified 中有該 code 的完整 dict 結構
@@ -1527,15 +1593,23 @@ def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state
             "last_trigger_tier": 0,
             "last_trigger_drop_pct": 0.0,
             "cooldown_until": "",
-            "trigger_count_this_year": 0
+            "trigger_count_this_year": 0,
+            "response_status": "",
+            "confirmed_bought": False,
+            "last_bought_date": "",
+            "last_bought_shares": 0.0,
+            "last_bought_price": None,
         }
 
     sig_state = sig_map[code]
     sig_state.setdefault("last_trigger_tier", 0)
     sig_state.setdefault("last_trigger_drop_pct", 0.0)
+    sig_state.setdefault("response_status", "")
+    sig_state.setdefault("confirmed_bought", False)
 
-    # 嚴格去重 1：同一天同一檔 ETF 最多只發送一次訊號通知（無論是否在冷卻期）
-    if sig_state.get("last_notified_date") == today_str or sig_state.get("last_trigger_date") == today_str:
+    # 嚴格去重 1：同一天同一檔 ETF 最多只發送一次訊號通知
+    last_notified_str = sig_state.get("last_notified_date", "")
+    if last_notified_str == today_str:
         return []
 
     # 年度重設（每年 1 月 1 日）
@@ -1555,26 +1629,42 @@ def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state
     high_52w = float(weekly_data["high_52w"])
     tier = eval_res["tier"]
 
-    # 檢查冷卻期與階梯升級突破
+    # 僅在「使用者已確認加碼」時，才套用 20 交易日冷卻期限制（除非跌入更高層級階梯升級）
     cooldown_until = sig_state.get("cooldown_until", "")
-    in_cooldown = bool(cooldown_until and today_str <= cooldown_until)
+    confirmed_bought = bool(sig_state.get("confirmed_bought"))
+    in_bought_cooldown = bool(confirmed_bought and cooldown_until and today_str <= cooldown_until)
     last_tier = int(sig_state.get("last_trigger_tier", 0) or 0)
     last_drop = float(sig_state.get("last_trigger_drop_pct", 0.0) or 0.0)
-    is_step_up = bool(in_cooldown and last_tier >= 1 and tier > last_tier and (drop_pct - last_drop) >= 4.0)
+    is_step_up = bool(in_bought_cooldown and last_tier >= 1 and tier > last_tier and (drop_pct - last_drop) >= 4.0)
 
-    # 關鍵防護 2：冷卻期內且未突破至更高加碼層級時，不建議重複加碼，因此直接靜音不推播進場訊號
-    # （避免同一封訊息出現「不建議重複加碼」又寫「建議執行第 X 層加碼」的矛盾誤導）
-    if in_cooldown and not is_step_up:
+    if in_bought_cooldown and not is_step_up:
         return []
+
+    # 若尚未回覆（或回報未加碼），沒有 28 天冷卻鎖；但為避免連續天天洗版，至少間隔 3 天溫和提醒一次
+    is_followup_reminder = False
+    if not confirmed_bought and last_notified_str and not is_step_up:
+        try:
+            days_since = (today_dt - date.fromisoformat(last_notified_str)).days
+            if days_since < 3:
+                return []
+            is_followup_reminder = True
+        except ValueError:
+            pass
 
     if is_step_up:
         title = f"📊【{name} ({code}) — 階梯升級進場訊號】"
-        cooldown_note = f"🚀 突破冷卻期限制！跌幅由第 {last_tier} 層 (-{last_drop:.1f}%) 擴大至第 {tier} 層，解鎖升級補買"
+        cooldown_note = f"🚀 突破前次加碼冷卻！跌幅由第 {last_tier} 層 (-{last_drop:.1f}%) 擴大至第 {tier} 層，解鎖升級補買"
         action_text = f"🚀 建議執行第 {tier} 層階梯補買（該層標準為當月基本扣款 {eval_res['multiplier']} 倍，扣除第 {last_tier} 層已買部位後補齊差額）"
         trigger_count = sig_state.get("trigger_count_this_year", 0) + 1
+    elif is_followup_reminder:
+        prev_status = "先前已回報未加碼" if sig_state.get("response_status") == "skipped" else "上次尚未回覆"
+        title = f"📊【{name} ({code}) — 買點持續提醒】"
+        cooldown_note = f"⏳ 上次提示 {last_notified_str}（{prev_status}），買點仍成立、未鎖冷卻期"
+        action_text = eval_res["tier_action"]
+        trigger_count = sig_state.get("trigger_count_this_year", 0) or 1
     else:
         title = f"📊【{name} ({code}) — 進場訊號觸發】"
-        cooldown_note = "✅ 不在推播冷卻期（本次通知後 20 交易日內不重複洗版；若尚未買進仍維持買點狀態）"
+        cooldown_note = "⏳ 等待你的回覆（未回覆視為尚未加碼，不會鎖定 28 天冷卻期）"
         action_text = eval_res["tier_action"]
         trigger_count = sig_state.get("trigger_count_this_year", 0) + 1
 
@@ -1591,6 +1681,13 @@ def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state
         else ""
     )
 
+    base_url = config.get("APP_BASE_URL", "https://newstock-kmju.onrender.com")
+    confirm_url = f"{base_url}/?confirm={code}"
+    if eval_res["group"] == "bond":
+        legend_line = "🟢 綠卡＝債券折價買點｜評分：🔥≥75 折價甜區｜✨55~74 合理配置｜🛡️30~54 中性定期定額｜⚖️<30 短線偏高"
+    else:
+        legend_line = "🟢 綠卡＝ETF進場訊號｜右側轉強可單筆、左側建議拆2筆分批｜評分：🔥≥80 黃金買點｜⚡65~79 優質加碼｜✨50~64 偏低觀察｜🌱<50 正常"
+
     msg = (
         f"{title}\n"
         f"━━━━━━━━━━━━━━━━\n"
@@ -1601,25 +1698,33 @@ def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state
         f"📊 多週期指標：週RSI {eval_res['weekly_rsi']:.1f}｜日RSI {eval_res['daily_rsi']:.1f}｜週KD {weekly_data['weekly_K']:.1f}/{weekly_data['weekly_D']:.1f}｜週布林%B {eval_res['weekly_pct_b']*100:.0f}%｜20週乖離 {eval_res['bias_20w']:+.1f}%｜{ma200_tag}\n"
         f"{vol_line}"
         f"📉 距 52 週高點：-{drop_pct:.1f}%（高點 {high_52w:.2f}）\n"
-        f"⏱️ 冷卻期：{cooldown_note}\n"
+        f"⏱️ 狀態：{cooldown_note}\n"
         f"━━━━━━━━━━━━━━━━\n"
         f"💡 {tier_icons} {action_text}\n"
         f"📌 操作建議：{eval_res['execution_hint']}\n"
         f"💲 目前價格：{price:.2f}\n"
+        f"━━━━━━━━━━━━━━━━\n"
+        f"❓ 請問這次有加碼 {code} 嗎？（加碼幾股？）\n"
+        f"• 未回覆／選未加碼 → 視為尚未加碼（不鎖冷卻期，每 3 天最多提醒一次）\n"
+        f"• 回報已加碼 → 鎖定 20 交易日冷卻保護，並自動加進「我的持股」\n"
+        f"👉 點此回報：{confirm_url}\n"
+        f"━━━━━━━━━━━━━━━━\n"
+        f"🎨 燈號說明：{legend_line}\n"
         f"📅 本年度第 {trigger_count} 次觸發\n"
         f"⏰ {now_taipei().strftime('%Y-%m-%d %H:%M:%S')}"
     )
     messages.append(msg)
 
-    # 記錄已通知日期與階梯層級
+    # 記錄通知日期與層級；不主動設定 28 天冷卻期（必須等使用者確認「已加碼」才鎖定）
     sig_state["last_notified_date"] = today_str
     sig_state["last_trigger_date"] = today_str
     sig_state["last_trigger_tier"] = tier
     sig_state["last_trigger_drop_pct"] = round(drop_pct, 2)
     sig_state["trigger_count_this_year"] = trigger_count
-    # 設定冷卻期：20 個交易日 ≈ 28 天
-    cooldown_end = (now_taipei() + timedelta(days=28)).date().isoformat()
-    sig_state["cooldown_until"] = cooldown_end
+    if not confirmed_bought or is_step_up:
+        sig_state["response_status"] = "pending"
+        sig_state["confirmed_bought"] = False
+        sig_state["cooldown_until"] = ""
 
     return messages
 
@@ -1794,9 +1899,11 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                     sig_state = state.get("signals_notified", {}).get(code, {})
                     cooldown_until = sig_state.get("cooldown_until", "") if isinstance(sig_state, dict) else ""
                     last_trigger_date = sig_state.get("last_trigger_date", "") if isinstance(sig_state, dict) else ""
+                    response_status = sig_state.get("response_status", "") if isinstance(sig_state, dict) else ""
+                    confirmed_bought = bool(sig_state.get("confirmed_bought", False)) if isinstance(sig_state, dict) else False
                     today_iso = today_taipei().isoformat()
                     triggered_today = bool(last_trigger_date == today_iso)
-                    in_cooldown = bool(cooldown_until and today_iso <= cooldown_until)
+                    in_cooldown = bool(confirmed_bought and cooldown_until and today_iso <= cooldown_until)
                     last_tier = int(sig_state.get("last_trigger_tier", 0) or 0) if isinstance(sig_state, dict) else 0
                     last_drop = float(sig_state.get("last_trigger_drop_pct", 0.0) or 0.0) if isinstance(sig_state, dict) else 0.0
                     is_step_up = bool(
@@ -1805,13 +1912,18 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                         and eval_res["tier"] > last_tier
                         and (weekly["drop_from_high_pct"] - last_drop) >= 4.0
                     )
-                    # 今日剛觸發者仍維持買進訊號綠燈，不可馬上反轉成「暫緩加碼」造成矛盾
-                    cooling_hold = bool(in_cooldown and eval_res["actionable"] and not is_step_up and not triggered_today)
+                    # 僅在使用者已確認加碼且未階梯升級時，才進入冷卻暫緩加碼狀態
+                    cooling_hold = bool(in_cooldown and eval_res["actionable"] and not is_step_up)
 
                     card_data["triggered_today"] = triggered_today
                     card_data["last_trigger_date"] = last_trigger_date
+                    card_data["response_status"] = response_status
+                    card_data["confirmed_bought"] = confirmed_bought
+                    card_data["last_bought_date"] = sig_state.get("last_bought_date", "") if isinstance(sig_state, dict) else ""
+                    card_data["last_bought_shares"] = float(sig_state.get("last_bought_shares", 0.0) or 0.0) if isinstance(sig_state, dict) else 0.0
+                    card_data["last_bought_price"] = sig_state.get("last_bought_price") if isinstance(sig_state, dict) else None
                     card_data["in_cooldown"] = in_cooldown
-                    card_data["cooldown_until"] = cooldown_until
+                    card_data["cooldown_until"] = cooldown_until if confirmed_bought else ""
                     card_data["trigger_count"] = sig_state.get("trigger_count_this_year", 0) if isinstance(sig_state, dict) else 0
                     card_data["cooling_hold"] = cooling_hold
 
@@ -1821,7 +1933,10 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                         routed_notifications.append((m, "signal"))
                     if len(sig) > 0:
                         card_data["triggered_today"] = True
-                        card_data["cooling_hold"] = False
+                        if not card_data["confirmed_bought"] or is_step_up:
+                            card_data["response_status"] = "pending"
+                            card_data["confirmed_bought"] = False
+                            card_data["cooling_hold"] = False
                     card_data["signal"] = bool(len(sig) > 0 or (eval_res["actionable"] and not card_data["cooling_hold"]))
 
                 etf_info[code] = card_data
@@ -1973,7 +2088,9 @@ def run_daily_etf_analysis(force: bool = False, send_line: bool = True) -> dict:
         f"💡 長期配置心法：\n"
         f"1. 定期定額基本部位不停扣。\n"
         f"2. 科技/半導體衛星組不超過總資產 30%。\n"
-        f"3. 未達各組第 1 層回檔門檻僅觀察，不消耗加碼子彈與冷卻期。\n"
+        f"3. 未達各組第 1 層回檔門檻僅觀察；未回覆是否加碼一律視為尚未加碼。\n"
+        f"🎨 燈號說明：🟢 正常水位｜🟡 第1層初步回檔｜🔴 第2~3層中深度修正｜🔔 已達進場條件\n"
+        f"🃏 卡片顏色：🔴 紅卡＝大盤警報｜🟢 綠卡＝ETF買進訊號｜🟡 金卡＝每日精選\n"
         f"⏰ 評估日期：{today_str}"
     )
 

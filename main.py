@@ -11,7 +11,8 @@ from datetime import datetime, timedelta
 from tracker import (
     run_tracking_cycle, get_env_config, send_line_message, send_discord_message,
     get_historical_and_indicators, now_taipei, ETF_LIST, GROUP_LABELS,
-    run_biweekly_etf_analysis, WATCHLIST_ETF, sanitize_json_data
+    run_biweekly_etf_analysis, WATCHLIST_ETF, sanitize_json_data,
+    record_signal_response
 )
 from portfolio import (
     load_portfolio, save_portfolio, analyze_portfolio, parse_batch_holdings_text
@@ -360,6 +361,85 @@ class PortfolioPayload(BaseModel):
     holdings: list[dict] = []
     profile: str = "balanced"
     batch_text: str = ""
+
+class SignalResponsePayload(BaseModel):
+    code: str
+    action: str  # "bought" | "skipped" | "reset"
+    shares: float = 0.0
+    price: float | None = None
+    add_to_portfolio: bool = True
+
+@app.post("/api/signal/respond")
+def respond_to_signal(payload: SignalResponsePayload):
+    """記錄使用者對進場訊號的實際回覆（是否已加碼與股數），同步更新冷卻期與我的持股"""
+    global last_fetch_time, cached_data
+    code = (payload.code or "").strip().upper()
+    if not code:
+        raise HTTPException(status_code=400, detail="請提供有效的 ETF 代號")
+    action = (payload.action or "").strip().lower()
+    if action not in ("bought", "skipped", "not_bought", "reset"):
+        raise HTTPException(status_code=400, detail="action 必須為 bought / skipped / reset")
+
+    sig_state = record_signal_response(
+        code=code,
+        action=action,
+        shares=payload.shares,
+        price=payload.price,
+    )
+
+    updated_holdings = None
+    if action == "bought" and payload.add_to_portfolio and payload.shares > 0:
+        pf = load_portfolio()
+        holdings = list(pf.get("holdings", []))
+        found = False
+        for h in holdings:
+            if (h.get("code") or "").strip().upper() == code:
+                old_shares = float(h.get("shares") or 0.0)
+                new_shares = old_shares + float(payload.shares)
+                old_cost = h.get("avg_cost")
+                if old_cost and payload.price and float(payload.price) > 0:
+                    h["avg_cost"] = round(
+                        (old_shares * float(old_cost) + float(payload.shares) * float(payload.price)) / new_shares,
+                        4,
+                    )
+                elif not old_cost and payload.price and float(payload.price) > 0:
+                    h["avg_cost"] = round(float(payload.price), 4)
+                h["shares"] = round(new_shares, 4) if new_shares % 1 else int(new_shares)
+                found = True
+                break
+        if not found:
+            holdings.append({
+                "code": code,
+                "name": ETF_LIST.get(code, {}).get("name", code),
+                "shares": round(float(payload.shares), 4) if float(payload.shares) % 1 else int(payload.shares),
+                "avg_cost": round(float(payload.price), 4) if payload.price and float(payload.price) > 0 else None,
+            })
+        saved_pf = save_portfolio(holdings, profile=pf.get("profile", "balanced"))
+        updated_holdings = saved_pf.get("holdings", [])
+
+    # 立即靜音刷新快取讓儀表板反映最新回覆狀態
+    try:
+        cached_data = run_tracking_cycle(send_notifications=False)
+        last_fetch_time = now_taipei()
+    except Exception as e:
+        logger.warning(f"回覆訊號後刷新快取失敗: {e}")
+
+    if action == "bought":
+        msg = f"已記錄 {code} 加碼 {payload.shares:g} 股，鎖定 20 交易日冷卻保護（至 {sig_state.get('cooldown_until')}）"
+        if updated_holdings is not None:
+            msg += "，並已同步更新至「我的持股」"
+    elif action in ("skipped", "not_bought"):
+        msg = f"已記錄 {code} 尚未加碼，解除冷卻期並維持買點狀態"
+    else:
+        msg = f"已重設 {code} 的回覆狀態"
+
+    return {
+        "success": True,
+        "message": msg,
+        "code": code,
+        "signal_state": sig_state,
+        "holdings": updated_holdings,
+    }
 
 @app.get("/api/portfolio")
 def get_portfolio_status():
