@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>台灣大盤與 ETF 智能追蹤 Dashboard</title>
     <link rel="icon" type="image/png" href="/static/favicon.png">
     <link rel="apple-touch-icon" href="/static/favicon.png">
@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/css/style.css?v=22">
+    <link rel="stylesheet" href="/static/css/style.css?v=23">
 </head>
 <body>
     <div class="app-container">
@@ -27,7 +27,7 @@
             <nav class="nav-menu">
                 <a href="#" class="nav-item active" data-tab="dashboard"><i class="fa-solid fa-chart-pie"></i><span>儀表板</span></a>
                 <a href="#" class="nav-item" data-tab="portfolio"><i class="fa-solid fa-wallet"></i><span>我的持股</span></a>
-                <a href="#" class="nav-item" data-tab="biweekly"><i class="fa-solid fa-gem"></i><span>長線每日精選</span></a>
+                <a href="#" class="nav-item" data-tab="biweekly"><i class="fa-solid fa-gem"></i><span>每日精選</span></a>
                 <a href="#" class="nav-item" data-tab="charts"><i class="fa-solid fa-chart-area"></i><span>技術圖表</span></a>
                 <a href="#" class="nav-item" data-tab="settings"><i class="fa-solid fa-sliders"></i><span>通知設定</span></a>
             </nav>
@@ -51,9 +51,9 @@
 
             <!-- 頁籤一：儀表板 -->
             <section id="tab-dashboard" class="tab-content active">
-                <!-- 燈號與顏色說明列 -->
-                <div class="legend-panel">
-                    <div class="legend-title"><i class="fa-solid fa-traffic-light text-warning"></i> 進場訊號 ＆ 燈號顏色說明</div>
+                <!-- 燈號與顏色說明列（手機模式預設收合，把首屏空間留給大盤與 ETF 卡片） -->
+                <details class="legend-panel legend-collapsible" id="dashboard-legend" open>
+                    <summary class="legend-title"><i class="fa-solid fa-traffic-light text-warning"></i> 進場訊號 ＆ 燈號顏色說明</summary>
                     <div class="legend-grid">
                         <div class="legend-group">
                             <span class="legend-group-label">進場訊號燈號</span>
@@ -74,22 +74,15 @@
                             </div>
                         </div>
                     </div>
-                </div>
+                </details>
 
-                <!-- 進場評分 80+ 自動雷達（跨 39 檔台股主流 ETF 自動發掘） -->
-                <div class="radar-panel" id="radar-80plus-panel">
-                    <div class="radar-header">
-                        <div class="radar-title-wrap">
-                            <h3><i class="fa-solid fa-fire text-danger"></i> 進場評分 80+ 自動發掘雷達</h3>
-                            <span class="badge triggered" id="radar-count-badge">掃描中...</span>
-                            <span class="radar-meta" id="radar-meta-text">涵蓋儀表板＋觀察池＋主流市值/高股息/科技/債券 ETF</span>
-                        </div>
-                        <button type="button" id="btn-refresh-radar" class="btn btn-secondary" style="padding:0.35rem 0.75rem;font-size:0.82rem;"><i class="fa-solid fa-radar"></i> 重新掃描</button>
+                <!-- 依據我的持股導向快速提示（只推薦符合個人配置的標的，不盲看評分） -->
+                <div class="pf-hint-banner" id="dashboard-pf-hint" style="display:none;" role="button" tabindex="0">
+                    <div class="pf-hint-text">
+                        <i class="fa-solid fa-compass text-info"></i>
+                        <span id="dashboard-pf-hint-label">依據我的持股配置檢視建議買進量</span>
                     </div>
-                    <div id="radar-hits-container" class="radar-grid">
-                        <div class="log-empty">正在自動掃描 39 檔台股主流 ETF 中...</div>
-                    </div>
-                    <div id="radar-near-container" class="radar-near-row" style="display:none;"></div>
+                    <i class="fa-solid fa-chevron-right text-muted"></i>
                 </div>
 
                 <!-- 大盤與 ETF 焦點卡片 -->
@@ -782,6 +775,6 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=24"></script>
+    <script src="/static/js/app.js?v=25"></script>
 </body>
 </html>
