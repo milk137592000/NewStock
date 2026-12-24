@@ -12,6 +12,7 @@ from tracker import (
     get_env_config,
     get_historical_and_indicators,
     get_weekly_indicators,
+    get_yahoo_tw_realtime,
     now_taipei,
     sanitize_json_data,
     _clean_ohlc_df,
@@ -81,7 +82,7 @@ PROFILE_TARGETS: dict[str, dict[str, Any]] = {
         "label": "積極成長",
         "targets": {"tw_core": 40.0, "tw_dividend": 5.0, "global_eq": 45.0, "bond": 10.0, "single_stock": 0.0},
         "max_single_stock_pct": 15.0,
-        "suggest_eq": "00646 / 00662 / 00924",
+        "suggest_eq": "00646 / 00662 / 00858 / 00916",
         "suggest_bond": "00719B / 00933B",
     },
     "defensive": {
@@ -225,13 +226,21 @@ def parse_batch_holdings_text(text: str) -> list[dict[str, Any]]:
 
 
 def _fetch_live_quote_yahoo(yf_symbol: str) -> tuple[float, str]:
-    """透過 Yahoo Finance chart API 取得最新價格與名稱，支援 .TW / .TWO 自動回退"""
+    """優先透過 Yahoo 奇摩股市即時 API 取得最新價格，失敗再回退至 Yahoo Finance chart API（支援 .TW / .TWO）"""
     candidates = [yf_symbol]
     base = yf_symbol.split(".")[0]
     if yf_symbol.endswith(".TW"):
         candidates.append(f"{base}.TWO")
     elif yf_symbol.endswith(".TWO"):
         candidates.append(f"{base}.TW")
+
+    try:
+        yh_map = get_yahoo_tw_realtime(candidates)
+        entry = yh_map.get(normalize_code(base))
+        if entry and entry.get("price", 0) > 0:
+            return float(entry["price"]), yf_symbol
+    except Exception:
+        pass
 
     headers = {"User-Agent": "Mozilla/5.0"}
     for sym in candidates:

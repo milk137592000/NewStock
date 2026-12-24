@@ -18,7 +18,10 @@ from tracker import (
     send_discord_message,
     sanitize_json_data,
     get_env_config,
+    get_yahoo_tw_realtime,
+    get_merged_realtime,
     ETF_LIST,
+    WATCHLIST_ETF,
     today_taipei,
 )
 
@@ -318,6 +321,49 @@ def run_tests():
     assert "3706" in warn_titles, "應偵測出單一個股 3706 集中風險超過 10%"
     assert pf_res["tw_exposure_pct"] > 75.0
     json.dumps(pf_res, allow_nan=False)
+
+    print("=== 7. 測試 Yahoo 奇摩即時報價解析與推薦標的主儀表板一致性 ===")
+    mock_yh_resp = MagicMock(status_code=200)
+    mock_yh_resp.json.return_value = [
+        {
+            "symbol": "^TWII",
+            "symbolName": "加權指數",
+            "price": {"raw": "37822.84", "fmt": "37,822.84", "sort": 37822.84},
+            "regularMarketPreviousClose": {"raw": "37271.13", "fmt": "37,271.13", "sort": 37271.13},
+            "regularMarketTime": "2026-12-24T01:39:50Z",
+        },
+        {
+            "symbol": "00933B.TWO",
+            "symbolName": "國泰10Y+金融債",
+            "price": {"raw": "15.68", "fmt": "15.68", "sort": 15.68},
+            "regularMarketPreviousClose": {"raw": "15.66", "fmt": "15.66", "sort": 15.66},
+            "regularMarketTime": "2026-12-24T01:34:42Z",
+        },
+    ]
+    with patch("tracker.requests.get", return_value=mock_yh_resp) as mock_get:
+        yh_out = get_yahoo_tw_realtime(["^TWII", "00933B.TWO"])
+        assert mock_get.called
+        assert yh_out["t00"]["price"] == 37822.84
+        assert yh_out["t00"]["yesterday_close"] == 37271.13
+        assert yh_out["t00"]["trade_date"] == date(2026, 12, 24)
+        assert yh_out["00933B"]["price"] == 15.68
+        assert yh_out["00933B"]["trade_date"] == date(2026, 12, 24)
+
+    # 測試 get_merged_realtime 在 TWSE 回空時自動補齊 Yahoo 奇摩即時報價
+    with patch("tracker.get_twse_realtime", return_value={}), patch("tracker.get_yahoo_tw_realtime", return_value=yh_out):
+        merged = get_merged_realtime()
+        assert merged["t00"]["price"] == 37822.84
+        assert merged["00933B"]["price"] == 15.68
+
+    # 驗證儀表板 13 檔、無與觀察池重複，且所有投組推薦標的皆位於儀表板 ETF_LIST
+    assert len(ETF_LIST) == 13, f"ETF_LIST 應有 13 檔，實際 {len(ETF_LIST)}"
+    overlap_codes = set(ETF_LIST.keys()) & set(WATCHLIST_ETF.keys())
+    assert not overlap_codes, f"ETF_LIST 與 WATCHLIST_ETF 不可重複：{overlap_codes}"
+    from portfolio import PROFILE_TARGETS
+    for p_name, p_cfg in PROFILE_TARGETS.items():
+        for field in ("suggest_eq", "suggest_bond"):
+            for sym in [s.strip() for s in p_cfg[field].split("/")]:
+                assert sym in ETF_LIST, f"投組 {p_name}.{field} 推薦標的 {sym} 必須在主儀表板 ETF_LIST 中"
 
     print("\n所有測試皆通過！")
 

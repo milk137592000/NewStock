@@ -8,6 +8,7 @@ import pandas as pd
 import numpy as np
 import yfinance as yf
 from datetime import datetime, date, timezone, timedelta
+from urllib.parse import quote
 from dotenv import load_dotenv
 
 # 防止排程器與 HTTP 請求同時執行造成重複通知的鎖
@@ -360,7 +361,10 @@ def load_state() -> dict:
         "wave_notified_drops": [],
         "signals_notified": {
             code: dict(default_signal_state) for code in
-            ["0050", "00646", "00692", "00850", "00662", "00830", "00878", "00713"]
+            [
+                "0050", "00646", "00692", "00850", "00662", "00830", "00878", "00713",
+                "00916", "00858", "00933B", "00772B", "00719B",
+            ]
         },
         "last_biweekly_date": ""
     }
@@ -435,37 +439,44 @@ GROUP_RULES = {
     },
 }
 
-# 追蹤的 ETF 清單定義（含分組參數）
+# 追蹤的 ETF 清單定義（含分組參數；涵蓋所有儀表板推薦標的）
 ETF_LIST = {
-    "00646": {"name": "元大S&P500",     "yf": "00646.TW", "exchange": "tse",
-              "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
-    "0050":  {"name": "元大台灣50",     "yf": "0050.TW",  "exchange": "tse",
-              "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0},
-    "00692": {"name": "富邦公司治理",   "yf": "00692.TW", "exchange": "tse",
-              "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0},
-    "00850": {"name": "元大臺灣ESG永續", "yf": "00850.TW", "exchange": "tse",
-              "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0},
-    "00878": {"name": "國泰永續高股息", "yf": "00878.TW", "exchange": "tse",
-              "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
-    "00713": {"name": "元大台灣高息低波", "yf": "00713.TW", "exchange": "tse",
-              "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
-    "00662": {"name": "富邦NASDAQ",     "yf": "00662.TW", "exchange": "tse",
-              "group": "high_vol", "kd_limit": 15, "bb_std": 2.3},
-    "00830": {"name": "國泰費城半導體", "yf": "00830.TW", "exchange": "tse",
-              "group": "high_vol", "kd_limit": 15, "bb_std": 2.3},
+    "00646":  {"name": "元大S&P500",       "yf": "00646.TW",   "exchange": "tse",
+               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
+    "0050":   {"name": "元大台灣50",       "yf": "0050.TW",    "exchange": "tse",
+               "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0},
+    "00692":  {"name": "富邦公司治理",     "yf": "00692.TW",   "exchange": "tse",
+               "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0},
+    "00850":  {"name": "元大臺灣ESG永續",  "yf": "00850.TW",   "exchange": "tse",
+               "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0},
+    "00878":  {"name": "國泰永續高股息",   "yf": "00878.TW",   "exchange": "tse",
+               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
+    "00713":  {"name": "元大台灣高息低波", "yf": "00713.TW",   "exchange": "tse",
+               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
+    "00662":  {"name": "富邦NASDAQ",       "yf": "00662.TW",   "exchange": "tse",
+               "group": "high_vol", "kd_limit": 15, "bb_std": 2.3},
+    "00830":  {"name": "國泰費城半導體",   "yf": "00830.TW",   "exchange": "tse",
+               "group": "high_vol", "kd_limit": 15, "bb_std": 2.3},
+    "00916":  {"name": "國泰全球品牌50",   "yf": "00916.TW",   "exchange": "tse",
+               "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0},
+    "00858":  {"name": "永豐美國500大",    "yf": "00858.TWO",  "exchange": "otc",
+               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
+    "00933B": {"name": "國泰10Y+金融債",   "yf": "00933B.TWO", "exchange": "otc",
+               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
+    "00772B": {"name": "中信高評級公司債", "yf": "00772B.TWO", "exchange": "otc",
+               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
+    "00719B": {"name": "元大美債1-3年",    "yf": "00719B.TWO", "exchange": "otc",
+               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
 }
 
-# 長線定期觀察與推薦候選池（市值核心、全球跨產業與債券防禦配置標的）
+# 長線定期觀察與推薦候選池（尚未列入主儀表板卡片之衛星／延伸標的）
 WATCHLIST_ETF = {
     "00757":  {"name": "統一FANG+",       "yf": "00757.TW",   "group": "high_vol", "kd_limit": 15, "bb_std": 2.3, "theme": "美股十大科技巨頭"},
     "00924":  {"name": "復華S&P500成長",  "yf": "00924.TW",   "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0, "theme": "美股成長龍頭"},
     "00645":  {"name": "富邦日本",        "yf": "00645.TW",   "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0, "theme": "日本東證核心"},
     "0051":   {"name": "元大中型100",     "yf": "0051.TW",    "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0, "theme": "台股中型成長爆發"},
     "00762":  {"name": "元大全球AI",      "yf": "00762.TW",   "group": "high_vol", "kd_limit": 15, "bb_std": 2.3, "theme": "全球AI軟硬體龍頭"},
-    "00916":  {"name": "國泰全球品牌50",  "yf": "00916.TW",   "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0, "theme": "全球跨產業龍頭品牌"},
     "00926":  {"name": "凱基全球菁英55",  "yf": "00926.TW",   "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0, "theme": "全球跨產業精選"},
-    "00772B": {"name": "中信高評級公司債", "yf": "00772B.TWO", "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8, "theme": "投資級債券防禦收息"},
-    "00719B": {"name": "元大美債1-3年",   "yf": "00719B.TWO", "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8, "theme": "短債現金加碼子彈桶"},
 }
 
 # 冷卻期天數（交易日）
@@ -549,6 +560,122 @@ def get_twse_realtime() -> dict:
         if attempt == 0:
             time.sleep(0.8)
     return {}
+
+def _extract_yahoo_raw_float(val) -> float:
+    """從 Yahoo StockServices 欄位安全解析浮點數（支援 dict['raw']/sort 或純數值/字串）"""
+    if isinstance(val, dict):
+        val = val.get("raw", val.get("sort"))
+    if val is None or val == "":
+        return 0.0
+    try:
+        return float(str(val).replace(",", ""))
+    except (TypeError, ValueError):
+        return 0.0
+
+def _parse_yahoo_market_date(raw_time) -> date | None:
+    """將 Yahoo regularMarketTime（ISO UTC 字串或 Unix 秒數）轉為台北日期"""
+    if raw_time is None or raw_time == "":
+        return None
+    try:
+        if isinstance(raw_time, (int, float)):
+            return datetime.fromtimestamp(float(raw_time), tz=timezone.utc).astimezone(TZ_TAIPEI).date()
+        text = str(raw_time).strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        return datetime.fromisoformat(text).astimezone(TZ_TAIPEI).date()
+    except Exception:
+        return None
+
+def get_yahoo_tw_realtime(symbols: list[str] | None = None) -> dict:
+    """透過 Yahoo 奇摩股市即時 API 批次取得台股大盤與 ETF 即時報價（作為 Render 雲端 IP 連不上 TWSE 時的可靠主力來源）"""
+    if not symbols:
+        symbols = ["^TWII"] + [info["yf"] for info in ETF_LIST.values()]
+    clean_syms = [s.strip() for s in symbols if s and s.strip()]
+    if not clean_syms:
+        return {}
+
+    encoded_syms = quote(",".join(clean_syms), safe=",.")
+    url = f"https://tw.stock.yahoo.com/_td-stock/api/resource/StockServices.stockList;symbols={encoded_syms}"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Referer": "https://tw.stock.yahoo.com/",
+    }
+    try:
+        resp = requests.get(url, headers=headers, timeout=10)
+        if resp.status_code != 200:
+            print(f"[YAHOO TW ERROR] HTTP {resp.status_code}")
+            return {}
+        items = resp.json()
+        if not isinstance(items, list):
+            return {}
+        result = {}
+        for item in items:
+            sym = (item.get("symbol") or "").strip().upper()
+            if not sym:
+                continue
+            price = _extract_yahoo_raw_float(item.get("price"))
+            yesterday_close = _extract_yahoo_raw_float(item.get("regularMarketPreviousClose"))
+            if price <= 0:
+                price = yesterday_close
+            if price <= 0:
+                continue
+            if sym == "^TWII":
+                code = "t00"
+            elif sym.endswith(".TWO"):
+                code = sym[:-4]
+            elif sym.endswith(".TW"):
+                code = sym[:-3]
+            else:
+                code = sym
+            raw_time = item.get("regularMarketTime", "")
+            result[code] = {
+                "price": price,
+                "yesterday_close": yesterday_close,
+                "name": item.get("symbolName", "") or code,
+                "time": str(raw_time),
+                "trade_date": _parse_yahoo_market_date(raw_time),
+            }
+        return result
+    except Exception as e:
+        print(f"[YAHOO TW ERROR] 讀取 Yahoo 奇摩股市即時 API 異常: {e}")
+        return {}
+
+def get_merged_realtime(include_watchlist: bool = False) -> dict:
+    """整合證交所即時報價與 Yahoo 奇摩股市即時報價：若證交所異常、缺檔或非今日資料，自動以 Yahoo 奇摩即時報價補齊覆蓋"""
+    today = today_taipei()
+    merged = get_twse_realtime() or {}
+
+    def _is_valid_today(entry: dict | None) -> bool:
+        return bool(entry and entry.get("price", 0) > 0 and entry.get("trade_date") == today)
+
+    need_codes = ["t00"] + list(ETF_LIST.keys())
+    if include_watchlist:
+        need_codes.extend(list(WATCHLIST_ETF.keys()))
+
+    missing_or_stale = [c for c in need_codes if not _is_valid_today(merged.get(c))]
+    if missing_or_stale:
+        sym_map = {"t00": "^TWII"}
+        for c, meta in ETF_LIST.items():
+            sym_map[c] = meta["yf"]
+        if include_watchlist:
+            for c, meta in WATCHLIST_ETF.items():
+                sym_map[c] = meta["yf"]
+        yahoo_syms = [sym_map[c] for c in missing_or_stale if c in sym_map]
+        yh_data = get_yahoo_tw_realtime(yahoo_syms)
+        for code, entry in yh_data.items():
+            existing = merged.get(code)
+            if not existing or existing.get("price", 0) <= 0:
+                merged[code] = entry
+            elif _is_valid_today(entry) and not _is_valid_today(existing):
+                merged[code] = entry
+        if yh_data:
+            t00_src = yh_data.get("t00")
+            if t00_src:
+                print(
+                    f"[REALTIME MERGE] 已透過 Yahoo 奇摩即時 API 補齊 {len(yh_data)} 檔"
+                    f"（大盤={t00_src['price']:.2f}，昨收={t00_src['yesterday_close']:.2f}，日期={t00_src['trade_date']}）"
+                )
+    return merged
 
 def calculate_kd(df: pd.DataFrame, period: int = 9) -> pd.DataFrame:
     """計算 KD (9, 3, 3) 指標"""
@@ -1397,10 +1524,10 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
         config = get_env_config()
         state = load_state()
 
-        # 1. 取得即時數據與歷史數據
-        realtime = get_twse_realtime()
+        # 1. 取得即時數據（TWSE 為主、Yahoo 奇摩股市即時 API 自動補齊/覆蓋雲端連線失敗或舊資料）
+        realtime = get_merged_realtime()
 
-        # 大盤指數 (t00)：嚴格檢查交易日期，避免 TWSE 異常時誤用 Yahoo 舊資料發送假警報
+        # 大盤指數 (t00)：嚴格檢查交易日期，避免 TWSE/Yahoo 異常時誤用過期舊資料發送假警報
         t00_info = realtime.get("t00")
         index_is_fresh = False
         if t00_info and t00_info.get("price", 0) > 0:
@@ -1408,7 +1535,7 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
             yesterday_close = t00_info["yesterday_close"]
             index_is_fresh = (t00_info.get("trade_date") == today_taipei())
         else:
-            print("[TRACKER] 無法取得證交所即時大盤資料，改用 yfinance 備份數據")
+            print("[TRACKER] 無法取得證交所與 Yahoo 奇摩即時大盤資料，改用 yfinance 備份數據")
             try:
                 twii = yf.Ticker("^TWII")
                 hist = _clean_ohlc_df(twii.history(period="5d"))
@@ -1587,7 +1714,7 @@ def run_daily_etf_analysis(force: bool = False, send_line: bool = True) -> dict:
         return {"status": "skipped", "message": f"今日已執行過 ({today_str})"}
 
     print(f"\n[DAILY PICK] 開始執行長線標的每日精選分析：{today_str}")
-    realtime = get_twse_realtime()
+    realtime = get_merged_realtime(include_watchlist=True)
 
     # 合併現有主力 ETF 與觀察池 ETF
     all_targets = {}

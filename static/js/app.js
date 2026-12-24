@@ -338,7 +338,8 @@ async function fetchStatus() {
             twiiPrice.textContent = index.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             
             const diffSign = diff >= 0 ? '+' : '';
-            twiiChange.textContent = `${diffSign}${diff.toFixed(2)} (${diffSign}${pct.toFixed(2)}%)`;
+            const staleTag = dropInfo.index_stale ? '（非今日即時資料）' : '';
+            twiiChange.textContent = `${diffSign}${diff.toFixed(2)} (${diffSign}${pct.toFixed(2)}%)${staleTag}`;
             twiiChange.className = `price-change ${diff >= 0 ? 'up' : 'down'}`;
             
             // 統一符號規則：+ 代表上漲(台股紅 text-success)，- 代表下跌(台股綠 text-danger)
@@ -386,7 +387,7 @@ async function fetchStatus() {
         
         // 渲染所有 ETF 卡片
         const etfInfo = result.etf_info || {};
-        const etfIds = ['0050', '00646', '00692', '00850', '00662', '00830', '00878', '00713'];
+        const etfIds = ['0050', '00646', '00692', '00850', '00662', '00830', '00878', '00713', '00916', '00858', '00933B', '00772B', '00719B'];
         etfIds.forEach(id => {
             updateEtfCard(id, etfInfo[id], result.state?.yesterday_close);
         });
