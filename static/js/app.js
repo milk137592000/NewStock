@@ -3,7 +3,10 @@ let activeTab = 'dashboard';
 let activeChartSymbol = 'TWII';
 let priceChartInstance = null;
 let kdChartInstance = null;
+let portfolioChartInstance = null;
 let pollingInterval = null;
+let currentHoldings = [];
+const PORTFOLIO_STORAGE_KEY = 'tw_tracker_portfolio_v1';
 
 // 頁面載入完成後初始化
 document.addEventListener('DOMContentLoaded', () => {
@@ -45,6 +48,9 @@ function initNavigation() {
             if (tabId === 'dashboard') {
                 pageTitle.textContent = '即時監控儀表板';
                 fetchStatus(); // 切回首頁時順便刷一下
+            } else if (tabId === 'portfolio') {
+                pageTitle.textContent = '我的持股健檢與建議';
+                loadPortfolioData();
             } else if (tabId === 'biweekly') {
                 pageTitle.textContent = '長線標的每日精選池';
                 loadBiweeklyData();
@@ -265,6 +271,9 @@ function initEventListeners() {
             }
         });
     }
+
+    // 我的持股事件監聽
+    initPortfolioEvents();
 }
 
 // 3. 獲取並呈現設定值
@@ -816,4 +825,334 @@ function renderBiweeklyContent(data) {
             </table>
         </div>
     `;
+}
+
+// 8. 我的持股健檢與再平衡模組（localStorage 自動同步 + 後端即時分析）
+function initPortfolioEvents() {
+    const profileEl = document.getElementById('portfolio-profile');
+    if (profileEl) {
+        profileEl.addEventListener('change', () => saveAndAnalyzePortfolio(currentHoldings));
+    }
+
+    const btnAnalyze = document.getElementById('btn-portfolio-analyze');
+    if (btnAnalyze) {
+        btnAnalyze.addEventListener('click', () => {
+            syncHoldingsFromTableInputs();
+            saveAndAnalyzePortfolio(currentHoldings);
+        });
+    }
+
+    const btnAdd = document.getElementById('btn-pf-add');
+    if (btnAdd) {
+        btnAdd.addEventListener('click', () => {
+            const codeEl = document.getElementById('pf-input-code');
+            const sharesEl = document.getElementById('pf-input-shares');
+            const costEl = document.getElementById('pf-input-cost');
+            const code = (codeEl.value || '').trim().toUpperCase().replace(/\.(TW|TWO)$/i, '');
+            const shares = parseFloat(sharesEl.value);
+            const cost = costEl.value ? parseFloat(costEl.value) : null;
+            if (!code || isNaN(shares) || shares <= 0) {
+                showNotification('請輸入有效的股票代號與大於 0 的股數', 'error');
+                return;
+            }
+            const existing = currentHoldings.find(h => h.code === code);
+            if (existing) {
+                existing.shares = shares;
+                if (cost && cost > 0) existing.avg_cost = cost;
+            } else {
+                currentHoldings.push({ code, shares, avg_cost: cost && cost > 0 ? cost : null });
+            }
+            codeEl.value = '';
+            sharesEl.value = '';
+            costEl.value = '';
+            saveAndAnalyzePortfolio(currentHoldings);
+        });
+    }
+
+    const btnBatch = document.getElementById('btn-pf-batch');
+    if (btnBatch) {
+        btnBatch.addEventListener('click', async () => {
+            const text = document.getElementById('pf-batch-text')?.value || '';
+            if (!text.trim()) {
+                showNotification('請先貼上批次持股文字', 'error');
+                return;
+            }
+            await saveAndAnalyzePortfolio([], text);
+        });
+    }
+
+    const btnExport = document.getElementById('btn-portfolio-export');
+    if (btnExport) {
+        btnExport.addEventListener('click', async () => {
+            const profile = document.getElementById('portfolio-profile')?.value || 'balanced';
+            const exportObj = {
+                profile,
+                holdings: currentHoldings.map(h => ({
+                    code: h.code,
+                    shares: h.shares,
+                    avg_cost: h.avg_cost || null,
+                })),
+            };
+            const jsonStr = JSON.stringify(exportObj);
+            try {
+                await navigator.clipboard.writeText(jsonStr);
+                showNotification('已複製 JSON（可貼至 Render 環境變數 PORTFOLIO_JSON 永久備份）', 'success');
+            } catch {
+                prompt('請手動複製以下 JSON（可設為 Render 環境變數 PORTFOLIO_JSON）：', jsonStr);
+            }
+        });
+    }
+}
+
+function getLocalPortfolio() {
+    try {
+        const raw = localStorage.getItem(PORTFOLIO_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : null;
+    } catch {
+        return null;
+    }
+}
+
+function setLocalPortfolio(holdings, profile, updatedAt) {
+    try {
+        localStorage.setItem(PORTFOLIO_STORAGE_KEY, JSON.stringify({
+            holdings,
+            profile,
+            updated_at: updatedAt || new Date().toISOString(),
+        }));
+    } catch {
+        // ignore storage quota errors
+    }
+}
+
+function syncHoldingsFromTableInputs() {
+    const tbody = document.getElementById('portfolio-table-body');
+    if (!tbody) return;
+    const rows = tbody.querySelectorAll('tr[data-code]');
+    if (rows.length === 0) return;
+    const next = [];
+    rows.forEach(tr => {
+        const code = tr.getAttribute('data-code');
+        const sharesVal = parseFloat(tr.querySelector('.pf-edit-shares')?.value || '0');
+        const costRaw = tr.querySelector('.pf-edit-cost')?.value || '';
+        const costVal = costRaw ? parseFloat(costRaw) : null;
+        if (code && sharesVal > 0) {
+            next.push({ code, shares: sharesVal, avg_cost: costVal && costVal > 0 ? costVal : null });
+        }
+    });
+    currentHoldings = next;
+}
+
+async function loadPortfolioData() {
+    const localPf = getLocalPortfolio();
+    try {
+        const res = await fetch('/api/portfolio');
+        const json = await res.json();
+        const serverHoldings = json?.data?.holdings || [];
+        const serverUpdated = json?.updated_at || '';
+
+        // 若後端尚未有資料（例如 Render 重部署後）但瀏覽器本機有保存，自動同步回後端分析
+        if (serverHoldings.length === 0 && localPf && Array.isArray(localPf.holdings) && localPf.holdings.length > 0) {
+            const profEl = document.getElementById('portfolio-profile');
+            if (profEl && localPf.profile) profEl.value = localPf.profile;
+            const syncRes = await fetch('/api/portfolio', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ holdings: localPf.holdings, profile: localPf.profile || 'balanced' }),
+            });
+            const syncJson = await syncRes.json();
+            if (syncJson.success && syncJson.data) {
+                renderPortfolio(syncJson.data, syncJson.updated_at || localPf.updated_at);
+                return;
+            }
+        }
+
+        if (json.success && json.data) {
+            const profEl = document.getElementById('portfolio-profile');
+            if (profEl && json.data.profile) profEl.value = json.data.profile;
+            renderPortfolio(json.data, serverUpdated);
+        }
+    } catch (err) {
+        console.error('載入持股失敗:', err);
+        showNotification('載入持股分析失敗，請稍後重試。', 'error');
+    }
+}
+
+async function saveAndAnalyzePortfolio(holdings, batchText = '') {
+    const profile = document.getElementById('portfolio-profile')?.value || 'balanced';
+    const btn = document.getElementById('btn-portfolio-analyze');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 分析中...';
+    }
+    try {
+        const res = await fetch('/api/portfolio', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ holdings, profile, batch_text: batchText }),
+        });
+        const json = await res.json();
+        if (res.ok && json.success && json.data) {
+            const savedHoldings = (json.data.holdings || []).map(h => ({
+                code: h.code,
+                shares: h.shares,
+                avg_cost: h.avg_cost || null,
+            }));
+            setLocalPortfolio(savedHoldings, profile, json.updated_at);
+            renderPortfolio(json.data, json.updated_at);
+            showNotification(json.message || '持股已更新並完成健檢分析', 'success');
+        } else {
+            showNotification(`分析失敗：${json.detail || '未知錯誤'}`, 'error');
+        }
+    } catch (err) {
+        console.error(err);
+        showNotification('連線後端 API 異常。', 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> 儲存並重新分析';
+        }
+    }
+}
+
+function renderPortfolio(data, updatedAt) {
+    currentHoldings = (data.holdings || []).map(h => ({
+        code: h.code,
+        shares: h.shares,
+        avg_cost: h.avg_cost || null,
+    }));
+
+    const fmtMoney = n => `$${Math.round(n || 0).toLocaleString()}`;
+    document.getElementById('pf-total-value').textContent = fmtMoney(data.total_value);
+    const pnlEl = document.getElementById('pf-total-pnl');
+    if (data.total_pnl !== null && data.total_pnl !== undefined) {
+        const sign = data.total_pnl >= 0 ? '+' : '';
+        pnlEl.textContent = `未實現損益：${sign}${fmtMoney(data.total_pnl)} (${sign}${data.total_pnl_pct.toFixed(1)}%)`;
+        pnlEl.className = data.total_pnl >= 0 ? 'text-success' : 'text-danger';
+    } else {
+        pnlEl.textContent = '未填買進均價（選填）';
+        pnlEl.className = 'text-muted';
+    }
+
+    document.getElementById('pf-health-score').textContent = data.holdings_count > 0 ? `${data.health_score} / 100` : '-- / 100';
+    document.getElementById('pf-health-label').textContent = data.holdings_count > 0 ? data.health_label : '新增持股後自動評估';
+    document.getElementById('pf-tw-pct').textContent = `${(data.tw_exposure_pct || 0).toFixed(1)}%`;
+    document.getElementById('pf-count').textContent = `${data.holdings_count || 0} 檔`;
+    document.getElementById('pf-updated-at').textContent = updatedAt ? `更新：${new Date(updatedAt).toLocaleString()}` : '尚未儲存';
+
+    // 圓餅圖
+    const canvas = document.getElementById('portfolio-chart');
+    if (canvas) {
+        if (portfolioChartInstance) portfolioChartInstance.destroy();
+        const nonZero = (data.allocation || []).filter(a => a.value > 0);
+        if (nonZero.length > 0) {
+            portfolioChartInstance = new Chart(canvas.getContext('2d'), {
+                type: 'doughnut',
+                data: {
+                    labels: nonZero.map(a => `${a.label} (${a.actual_pct.toFixed(1)}%)`),
+                    datasets: [{
+                        data: nonZero.map(a => Math.round(a.value)),
+                        backgroundColor: nonZero.map(a => a.color),
+                        borderWidth: 1,
+                        borderColor: 'rgba(15, 23, 42, 0.8)',
+                    }],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'bottom', labels: { color: '#cbd5e1', font: { size: 12 } } },
+                    },
+                },
+            });
+        }
+    }
+
+    // 實際 vs 目標配置進度條
+    const allocWrap = document.getElementById('portfolio-allocation-bars');
+    if (allocWrap) {
+        if (!data.holdings_count) {
+            allocWrap.innerHTML = '<div class="log-empty">尚無持股資料。</div>';
+        } else {
+            allocWrap.innerHTML = (data.allocation || []).map(a => {
+                const gapSign = a.gap_pct > 0 ? '+' : '';
+                const gapText = a.target_pct > 0
+                    ? `${gapSign}${a.gap_pct.toFixed(1)}%`
+                    : (a.actual_pct > 0 ? `建議控管 ≤10%` : '0%');
+                const barWidth = Math.min(100, Math.max(0, a.actual_pct));
+                const markLeft = Math.min(100, Math.max(0, a.target_pct));
+                return `
+                    <div class="alloc-row">
+                        <div class="alloc-header">
+                            <span>${a.label}</span>
+                            <span><b>${a.actual_pct.toFixed(1)}%</b> / 目標 ${a.target_pct.toFixed(0)}%（${gapText}）</span>
+                        </div>
+                        <div class="alloc-track">
+                            <div class="alloc-fill" style="width:${barWidth}%;background:${a.color};"></div>
+                            ${a.target_pct > 0 ? `<div class="alloc-target-mark" style="left:${markLeft}%;"></div>` : ''}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+    }
+
+    // 診斷警示
+    const warnWrap = document.getElementById('portfolio-warnings');
+    if (warnWrap) {
+        warnWrap.innerHTML = (data.warnings || []).length > 0
+            ? data.warnings.map(w => `<div class="advice-item ${w.level}"><strong>${w.title}</strong><span>${w.detail}</span></div>`).join('')
+            : '<div class="log-empty">新增持股後將自動偵測重疊與集中風險。</div>';
+    }
+
+    // 再平衡建議
+    const actWrap = document.getElementById('portfolio-actions');
+    if (actWrap) {
+        actWrap.innerHTML = (data.actions || []).length > 0
+            ? data.actions.map(a => `<div class="advice-item ${a.priority}"><strong>${a.title}</strong><span>${a.detail}</span></div>`).join('')
+            : '<div class="log-empty">新增持股後將產生客製化調整方向。</div>';
+    }
+
+    // 持股明細表
+    const tbody = document.getElementById('portfolio-table-body');
+    if (tbody) {
+        const rows = data.holdings || [];
+        if (rows.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="12" class="log-empty">尚無持股，請於上方輸入代號與股數，或展開「批次貼上匯入」。</td></tr>';
+        } else {
+            tbody.innerHTML = rows.map(r => {
+                const pnlText = r.pnl !== null && r.pnl !== undefined
+                    ? `<span class="${r.pnl >= 0 ? 'text-success' : 'text-danger'}">${r.pnl >= 0 ? '+' : ''}${Math.round(r.pnl).toLocaleString()} (${r.pnl_pct >= 0 ? '+' : ''}${r.pnl_pct.toFixed(1)}%)</span>`
+                    : '--';
+                const techText = r.drop_from_high_pct !== null && r.drop_from_high_pct !== undefined
+                    ? `-${r.drop_from_high_pct.toFixed(1)}% / ${r.entry_score ?? '--'}`
+                    : '--';
+                return `
+                    <tr data-code="${r.code}">
+                        <td><b>${r.code}</b></td>
+                        <td>${r.name}</td>
+                        <td><span class="card-tag" style="color:${r.category_color};border-color:${r.category_color}55;">${r.category_label}</span></td>
+                        <td><input type="number" class="pf-edit-shares" value="${r.shares}" step="any" min="0"></td>
+                        <td><input type="number" class="pf-edit-cost" value="${r.avg_cost ?? ''}" placeholder="選填" step="any" min="0"></td>
+                        <td>$${(r.price || 0).toFixed(2)}</td>
+                        <td>${fmtMoney(r.market_value)}</td>
+                        <td><b>${r.weight_pct.toFixed(1)}%</b></td>
+                        <td>${pnlText}</td>
+                        <td>${techText}</td>
+                        <td><small>${r.holding_advice}</small></td>
+                        <td><button type="button" class="btn btn-secondary pf-btn-del" data-del="${r.code}" style="padding:0.3rem 0.55rem;font-size:0.78rem;"><i class="fa-solid fa-trash"></i></button></td>
+                    </tr>
+                `;
+            }).join('');
+
+            tbody.querySelectorAll('.pf-btn-del').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const delCode = btn.getAttribute('data-del');
+                    syncHoldingsFromTableInputs();
+                    currentHoldings = currentHoldings.filter(h => h.code !== delCode);
+                    saveAndAnalyzePortfolio(currentHoldings);
+                });
+            });
+        }
+    }
 }

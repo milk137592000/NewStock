@@ -13,6 +13,9 @@ from tracker import (
     get_historical_and_indicators, now_taipei, ETF_LIST, GROUP_LABELS,
     run_biweekly_etf_analysis, WATCHLIST_ETF, sanitize_json_data
 )
+from portfolio import (
+    load_portfolio, save_portfolio, analyze_portfolio, parse_batch_holdings_text
+)
 from scheduler import start_scheduler, shutdown_scheduler
 
 # 設定日誌
@@ -352,6 +355,55 @@ def trigger_biweekly_analysis():
         return {"success": True, "data": sanitize_json_data(res)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"觸發雙週分析失敗: {e}")
+
+class PortfolioPayload(BaseModel):
+    holdings: list[dict] = []
+    profile: str = "balanced"
+    batch_text: str = ""
+
+@app.get("/api/portfolio")
+def get_portfolio_status():
+    """讀取已儲存持股並執行即時分析建議"""
+    try:
+        saved = load_portfolio()
+        analysis = analyze_portfolio(saved.get("holdings", []), profile=saved.get("profile", "balanced"))
+        return {
+            "success": True,
+            "updated_at": saved.get("updated_at", ""),
+            "data": analysis,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"讀取持股分析失敗: {e}")
+
+@app.post("/api/portfolio")
+def update_portfolio(payload: PortfolioPayload):
+    """手動儲存最新持股（支援表格陣列或批次貼上文字）並回傳分析建議"""
+    try:
+        holdings = payload.holdings
+        if payload.batch_text and payload.batch_text.strip():
+            holdings = parse_batch_holdings_text(payload.batch_text)
+        saved = save_portfolio(holdings, profile=payload.profile)
+        analysis = analyze_portfolio(saved.get("holdings", []), profile=saved.get("profile", "balanced"))
+        return {
+            "success": True,
+            "updated_at": saved.get("updated_at", ""),
+            "message": f"已儲存 {len(saved.get('holdings', []))} 檔持股並完成健檢分析",
+            "data": analysis,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"儲存持股失敗: {e}")
+
+@app.post("/api/portfolio/analyze")
+def analyze_portfolio_ephemeral(payload: PortfolioPayload):
+    """直接分析前端送來的最新持股（用於跨部署後自動與瀏覽器 localStorage 同步）"""
+    try:
+        holdings = payload.holdings
+        if payload.batch_text and payload.batch_text.strip():
+            holdings = parse_batch_holdings_text(payload.batch_text)
+        analysis = analyze_portfolio(holdings, profile=payload.profile)
+        return {"success": True, "data": analysis}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"分析持股失敗: {e}")
 
 if __name__ == "__main__":
     import uvicorn

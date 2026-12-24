@@ -296,6 +296,29 @@ def run_tests():
         )
         assert ok and mock_post_proxy.call_args.args[0] == "https://discord-relay.example.workers.dev/api/webhooks/123/abc"
 
+    print("=== 6. 測試我的持股健檢與再平衡引擎 ===")
+    from portfolio import analyze_portfolio, parse_batch_holdings_text
+    batch = parse_batch_holdings_text("0050 1000\n3706 1000\n00713 500\n006208 200\n00933B 1000\n00878 500\n00858 300\n00646 100")
+    assert len(batch) == 8
+    pf_res = analyze_portfolio(
+        batch,
+        profile="balanced",
+        fetch_market_data=False,
+        price_overrides={
+            "0050": 90.0, "3706": 70.0, "00713": 58.0, "006208": 200.0,
+            "00933B": 16.0, "00878": 28.0, "00858": 35.0, "00646": 75.0,
+        },
+    )
+    assert pf_res["holdings_count"] == 8
+    assert pf_res["total_value"] > 0
+    assert abs(sum(a["actual_pct"] for a in pf_res["allocation"]) - 100.0) < 0.01
+    warn_titles = " ".join(w["title"] for w in pf_res["warnings"])
+    assert "0050 + 006208" in warn_titles, "應偵測出 0050 與 006208 指數重疊"
+    assert "00858 + 00646" in warn_titles or "00646 + 00858" in warn_titles, "應偵測出 00646 與 00858 S&P500 重疊"
+    assert "3706" in warn_titles, "應偵測出單一個股 3706 集中風險超過 10%"
+    assert pf_res["tw_exposure_pct"] > 75.0
+    json.dumps(pf_res, allow_nan=False)
+
     print("\n所有測試皆通過！")
 
 

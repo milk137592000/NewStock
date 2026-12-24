@@ -1,5 +1,6 @@
 .env
 state.json
+portfolio.json
 .venv/
 __pycache__/
 *.pyc

@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/css/style.css?v=14">
+    <link rel="stylesheet" href="/static/css/style.css?v=17">
 </head>
 <body>
     <div class="app-container">
@@ -26,6 +26,7 @@
             </div>
             <nav class="nav-menu">
                 <a href="#" class="nav-item active" data-tab="dashboard"><i class="fa-solid fa-chart-pie"></i><span>儀表板</span></a>
+                <a href="#" class="nav-item" data-tab="portfolio"><i class="fa-solid fa-wallet"></i><span>我的持股</span></a>
                 <a href="#" class="nav-item" data-tab="biweekly"><i class="fa-solid fa-gem"></i><span>長線每日精選</span></a>
                 <a href="#" class="nav-item" data-tab="charts"><i class="fa-solid fa-chart-area"></i><span>技術圖表</span></a>
                 <a href="#" class="nav-item" data-tab="settings"><i class="fa-solid fa-sliders"></i><span>通知設定</span></a>
@@ -314,6 +315,122 @@
                 </div>
             </section>
 
+            <!-- 頁籤：我的持股分析與建議 -->
+            <section id="tab-portfolio" class="tab-content">
+                <div class="biweekly-header-bar">
+                    <div class="biweekly-info">
+                        <h2><i class="fa-solid fa-wallet text-info"></i> 我的持股健檢與再平衡建議</h2>
+                        <p>手動新增或更新股數後自動同步至本機瀏覽器與後端，即時計算配置佔比、重疊風險、技術面位階與新資金補強建議。</p>
+                    </div>
+                    <div class="portfolio-toolbar">
+                        <select id="portfolio-profile" class="portfolio-select">
+                            <option value="balanced">穩健平衡（台40/防15/美30/債15）</option>
+                            <option value="growth">積極成長（台40/防5/美45/債10）</option>
+                            <option value="defensive">防禦收息（台25/防30/美20/債25）</option>
+                        </select>
+                        <button id="btn-portfolio-export" class="btn btn-secondary" type="button"><i class="fa-solid fa-copy"></i> 複製備份 JSON</button>
+                        <button id="btn-portfolio-analyze" class="btn btn-primary" type="button"><i class="fa-solid fa-floppy-disk"></i> 儲存並重新分析</button>
+                    </div>
+                </div>
+
+                <!-- 總覽 KPI 卡片 -->
+                <div class="portfolio-kpi-grid" id="portfolio-kpis">
+                    <div class="card portfolio-kpi-card">
+                        <span class="status-label">總資產市值（TWD）</span>
+                        <div class="kpi-value" id="pf-total-value">$0</div>
+                        <small id="pf-total-pnl" class="text-muted">未填買進均價（選填）</small>
+                    </div>
+                    <div class="card portfolio-kpi-card">
+                        <span class="status-label">配置健康度評分</span>
+                        <div class="kpi-value" id="pf-health-score">-- / 100</div>
+                        <small id="pf-health-label" class="text-muted">新增持股後自動評估</small>
+                    </div>
+                    <div class="card portfolio-kpi-card">
+                        <span class="status-label">台股區域集中度</span>
+                        <div class="kpi-value" id="pf-tw-pct">0.0%</div>
+                        <small class="text-muted">含台股核心、高息與個股</small>
+                    </div>
+                    <div class="card portfolio-kpi-card">
+                        <span class="status-label">持股檔數</span>
+                        <div class="kpi-value" id="pf-count">0 檔</div>
+                        <small id="pf-updated-at" class="text-muted">尚未儲存</small>
+                    </div>
+                </div>
+
+                <!-- 配置圖表 + 目標比較 -->
+                <div class="portfolio-charts-grid">
+                    <div class="card">
+                        <h3><i class="fa-solid fa-chart-pie text-info"></i> 資產類別配置分佈</h3>
+                        <div class="portfolio-donut-wrap">
+                            <canvas id="portfolio-chart"></canvas>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <h3><i class="fa-solid fa-scale-balanced text-warning"></i> 實際 vs 目標配置與缺口</h3>
+                        <div id="portfolio-allocation-bars" class="allocation-bars">
+                            <div class="log-empty">尚無持股資料。</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 診斷警示與具體行動建議 -->
+                <div class="portfolio-charts-grid">
+                    <div class="card">
+                        <h3><i class="fa-solid fa-triangle-exclamation text-warning"></i> 集中度與重疊風險診斷</h3>
+                        <div id="portfolio-warnings" class="advice-list">
+                            <div class="log-empty">新增持股後將自動偵測重疊與集中風險。</div>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <h3><i class="fa-solid fa-lightbulb text-success"></i> 新資金再平衡與操作建議</h3>
+                        <div id="portfolio-actions" class="advice-list">
+                            <div class="log-empty">新增持股後將產生客製化調整方向。</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 手動新增與批次貼上匯入 -->
+                <div class="card portfolio-editor-card">
+                    <h3><i class="fa-solid fa-pen-to-square text-info"></i> 手動更新持股清單</h3>
+                    <div class="portfolio-add-row">
+                        <input type="text" id="pf-input-code" placeholder="代號 (例: 0050、00933B、3706)">
+                        <input type="number" id="pf-input-shares" placeholder="股數 (例: 5304)" step="any" min="0">
+                        <input type="number" id="pf-input-cost" placeholder="買進均價 (選填)" step="any" min="0">
+                        <button id="btn-pf-add" type="button" class="btn btn-secondary"><i class="fa-solid fa-plus"></i> 加入／更新</button>
+                    </div>
+                    <details class="portfolio-batch-details">
+                        <summary><i class="fa-solid fa-file-import"></i> 批次貼上匯入（一次更新全部持股）</summary>
+                        <p class="batch-hint">每行一檔，格式為「<code>代號 股數</code>」或「<code>代號 股數 均價</code>」（可用空白或逗號分隔）。</p>
+                        <textarea id="pf-batch-text" rows="5" placeholder="0050 5304&#10;3706 1540&#10;00713 1133"></textarea>
+                        <button id="btn-pf-batch" type="button" class="btn btn-secondary"><i class="fa-solid fa-upload"></i> 以貼上內容取代並分析</button>
+                    </details>
+
+                    <div class="biweekly-table-container" style="margin-top: 1rem;">
+                        <table class="biweekly-table portfolio-table">
+                            <thead>
+                                <tr>
+                                    <th>代號</th>
+                                    <th>名稱</th>
+                                    <th>類別</th>
+                                    <th>持有股數</th>
+                                    <th>均價 (選填)</th>
+                                    <th>市價</th>
+                                    <th>市值</th>
+                                    <th>佔比</th>
+                                    <th>損益</th>
+                                    <th>距52週高 / 評分</th>
+                                    <th>建議</th>
+                                    <th>操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="portfolio-table-body">
+                                <tr><td colspan="12" class="log-empty">尚無持股，請於上方輸入代號與股數，或展開「批次貼上匯入」。</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
             <!-- 頁籤：長線標的每日精選 -->
             <section id="tab-biweekly" class="tab-content">
                 <div class="biweekly-header-bar">
@@ -478,6 +595,6 @@
             </section>
         </main>
     </div>
-    <script src="/static/js/app.js?v=16"></script>
+    <script src="/static/js/app.js?v=17"></script>
 </body>
 </html>
