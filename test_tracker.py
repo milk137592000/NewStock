@@ -19,6 +19,7 @@ from tracker import (
     sanitize_json_data,
     get_env_config,
     get_yahoo_tw_realtime,
+    get_yahoo_chart_quote,
     get_merged_realtime,
     ETF_LIST,
     WATCHLIST_ETF,
@@ -354,6 +355,49 @@ def run_tests():
         merged = get_merged_realtime()
         assert merged["t00"]["price"] == 37822.84
         assert merged["00933B"]["price"] == 15.68
+
+    # 測試 Yahoo chart/v8 (range=1d) 精準取得 chartPreviousClose（避免歷史日線 12/23 Close=None 抓錯 12/22 收盤）
+    mock_chart_resp = MagicMock(status_code=200)
+    mock_chart_resp.json.return_value = {
+        "chart": {
+            "result": [{
+                "meta": {
+                    "symbol": "^TWII",
+                    "regularMarketPrice": 37766.5,
+                    "chartPreviousClose": 37271.13,
+                    "previousClose": None,
+                    "regularMarketTime": 1798075435,
+                }
+            }]
+        }
+    }
+    with patch("tracker.requests.get", return_value=mock_chart_resp):
+        chart_out = get_yahoo_chart_quote("^TWII")
+        assert chart_out["price"] == 37766.5
+        assert chart_out["yesterday_close"] == 37271.13
+        assert chart_out["trade_date"] == date(2026, 12, 24)
+
+    # 測試 get_merged_realtime 在 TWSE 與 Yahoo TW 皆回空時，自動退回 Yahoo chart/v8 取得正確昨收
+    with patch("tracker.get_twse_realtime", return_value={}), \
+         patch("tracker.get_yahoo_tw_realtime", return_value={}), \
+         patch("tracker.get_yahoo_chart_quote", return_value=chart_out):
+        merged_chart = get_merged_realtime()
+        assert merged_chart["t00"]["price"] == 37766.5
+        assert merged_chart["t00"]["yesterday_close"] == 37271.13
+
+    # 測試 check_market_drop 遇昨收校正 > 100 點且實際上漲時，自動清除先前誤寫入之 today_notified_drops 與 wave_high
+    heal_state = _make_clean_state()
+    heal_state["yesterday_close"] = 38667.49
+    heal_state["wave_high"] = 38667.49
+    heal_state["today_notified_drops"] = [500, 600, 700, 800, 900]
+    heal_state["wave_notified_drops"] = [500, 600, 700, 800, 900]
+    with patch("tracker.is_tw_stock_market_hours", return_value=True):
+        healed = check_market_drop(37766.5, 37271.13, heal_state, config, is_fresh=True)
+        assert healed["today_change"] > 490.0
+        assert heal_state["yesterday_close"] == 37271.13
+        assert heal_state["today_notified_drops"] == []
+        assert heal_state["wave_high"] == 37766.5
+        assert heal_state["wave_notified_drops"] == []
 
     # 驗證儀表板 13 檔、無與觀察池重複，且所有投組推薦標的皆位於儀表板 ETF_LIST
     assert len(ETF_LIST) == 13, f"ETF_LIST 應有 13 檔，實際 {len(ETF_LIST)}"

@@ -640,13 +640,47 @@ def get_yahoo_tw_realtime(symbols: list[str] | None = None) -> dict:
         print(f"[YAHOO TW ERROR] 讀取 Yahoo 奇摩股市即時 API 異常: {e}")
         return {}
 
+def get_yahoo_chart_quote(symbol: str = "^TWII") -> dict | None:
+    """透過 Yahoo Finance chart/v8 (range=1d) 取得單一標的即時價與正確昨收價（chartPreviousClose），避免歷史日線缺 Close=None 抓錯前前日收盤"""
+    encoded = quote(symbol, safe="")
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    }
+    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        url = f"https://{host}/v8/finance/chart/{encoded}?range=1d&interval=1d"
+        try:
+            resp = requests.get(url, headers=headers, timeout=8)
+            if resp.status_code != 200:
+                continue
+            results = resp.json().get("chart", {}).get("result") or []
+            if not results:
+                continue
+            meta = results[0].get("meta") or {}
+            price = _extract_yahoo_raw_float(meta.get("regularMarketPrice"))
+            prev_close = _extract_yahoo_raw_float(
+                meta.get("previousClose") or meta.get("chartPreviousClose")
+            )
+            if price <= 0 or prev_close <= 0:
+                continue
+            raw_time = meta.get("regularMarketTime")
+            return {
+                "price": price,
+                "yesterday_close": prev_close,
+                "name": meta.get("shortName") or meta.get("symbol") or symbol,
+                "time": str(raw_time or ""),
+                "trade_date": _parse_yahoo_market_date(raw_time),
+            }
+        except Exception as e:
+            print(f"[YAHOO CHART ERROR] {host} 讀取 {symbol} 失敗: {e}")
+    return None
+
 def get_merged_realtime(include_watchlist: bool = False) -> dict:
-    """整合證交所即時報價與 Yahoo 奇摩股市即時報價：若證交所異常、缺檔或非今日資料，自動以 Yahoo 奇摩即時報價補齊覆蓋"""
+    """整合證交所、Yahoo 奇摩股市與 Yahoo chart/v8 即時報價：確保雲端 IP 也能取得正確的今日大盤價格與昨收價"""
     today = today_taipei()
     merged = get_twse_realtime() or {}
 
     def _is_valid_today(entry: dict | None) -> bool:
-        return bool(entry and entry.get("price", 0) > 0 and entry.get("trade_date") == today)
+        return bool(entry and entry.get("price", 0) > 0 and entry.get("yesterday_close", 0) > 0 and entry.get("trade_date") == today)
 
     need_codes = ["t00"] + list(ETF_LIST.keys())
     if include_watchlist:
@@ -675,6 +709,16 @@ def get_merged_realtime(include_watchlist: bool = False) -> dict:
                     f"[REALTIME MERGE] 已透過 Yahoo 奇摩即時 API 補齊 {len(yh_data)} 檔"
                     f"（大盤={t00_src['price']:.2f}，昨收={t00_src['yesterday_close']:.2f}，日期={t00_src['trade_date']}）"
                 )
+
+    # 最後防線：若大盤 t00 仍缺漏或非今日資料，改打 Yahoo Finance chart/v8 (range=1d) 取得精準昨收 chartPreviousClose
+    if not _is_valid_today(merged.get("t00")):
+        chart_t00 = get_yahoo_chart_quote("^TWII")
+        if chart_t00:
+            merged["t00"] = chart_t00
+            print(
+                f"[REALTIME MERGE] 已透過 Yahoo chart/v8 (range=1d) 補齊大盤"
+                f"（現價={chart_t00['price']:.2f}，昨收={chart_t00['yesterday_close']:.2f}，日期={chart_t00['trade_date']}）"
+            )
     return merged
 
 def calculate_kd(df: pd.DataFrame, period: int = 9) -> pd.DataFrame:
@@ -1074,10 +1118,21 @@ def check_market_drop(
                 }
         print(f"[STATE RESET] 台股開盤跨日重設 {today_str}。昨收價設為 {yesterday_close}，波段最高點為 {state['wave_high']}")
 
-    # 2. 每次執行時，都用 TWSE API 回傳的 yesterday_close 校正 state
-    if yesterday_close > 0 and abs(state["yesterday_close"] - yesterday_close) > 1.0:
-        print(f"[STATE FIX] 校正 yesterday_close: {state['yesterday_close']:.2f} -> {yesterday_close:.2f} (來自 TWSE API)")
+    # 2. 每次執行時，都用即時 API 回傳的 yesterday_close 校正 state，並在修正幅度過大時自動清理誤觸發紀錄
+    old_y_close = state.get("yesterday_close", 0.0)
+    if yesterday_close > 0 and abs(old_y_close - yesterday_close) > 1.0:
+        print(f"[STATE FIX] 校正 yesterday_close: {old_y_close:.2f} -> {yesterday_close:.2f}")
         state["yesterday_close"] = yesterday_close
+        # 若先前誤抓前前日收盤（差 > 100 點），且以正確昨收重算並未跌破門檻，自動復原誤標記的今日通知關卡
+        if old_y_close > 0 and abs(old_y_close - yesterday_close) > 100.0:
+            recalc_drop = yesterday_close - current_index
+            if recalc_drop < config["DROP_THRESHOLD"] and state.get("today_notified_drops"):
+                print(f"[STATE HEAL] 校正昨收後當日並未大跌 ({recalc_drop:+.2f})，清除先前誤寫入之 today_notified_drops。")
+                state["today_notified_drops"] = []
+            if abs(state.get("wave_high", 0.0) - old_y_close) < 1.0:
+                state["wave_high"] = max(current_index, yesterday_close)
+                state["wave_notified_drops"] = []
+                print(f"[STATE HEAL] 校正誤初始化之 wave_high -> {state['wave_high']:.2f}")
 
     y_close = state["yesterday_close"]
     if y_close <= 0:
@@ -1538,13 +1593,22 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
             print("[TRACKER] 無法取得證交所與 Yahoo 奇摩即時大盤資料，改用 yfinance 備份數據")
             try:
                 twii = yf.Ticker("^TWII")
-                hist = _clean_ohlc_df(twii.history(period="5d"))
+                hist_raw = twii.history(period="5d")
+                hist = _clean_ohlc_df(hist_raw)
                 if hist is not None and not hist.empty:
                     last_bar_date = hist.index[-1].date() if hasattr(hist.index[-1], "date") else None
+                    prev_bar_date = hist.index[-2].date() if len(hist) > 1 and hasattr(hist.index[-2], "date") else None
                     current_index = float(hist.iloc[-1]["Close"])
                     yesterday_close = float(hist.iloc[-2]["Close"]) if len(hist) > 1 else current_index
-                    index_is_fresh = (last_bar_date == today_taipei())
-                    if not index_is_fresh:
+                    # 關鍵檢查：若前一日出現 Close=None 缺口導致 [-2] 其實是前前日收盤，不可當作今日最新報價觸發警報
+                    has_gap_before_last = False
+                    if hist_raw is not None and not hist_raw.empty and last_bar_date and prev_bar_date:
+                        raw_dates = [idx.date() for idx in hist_raw.index if hasattr(idx, "date")]
+                        has_gap_before_last = any(prev_bar_date < d < last_bar_date for d in raw_dates)
+                    index_is_fresh = (last_bar_date == today_taipei()) and (not has_gap_before_last) and len(hist) > 1
+                    if has_gap_before_last:
+                        print(f"[TRACKER WARNING] yfinance ^TWII 在 {prev_bar_date} 與 {last_bar_date} 之間存在缺漏收盤價，標記為不可信舊資料。")
+                    elif not index_is_fresh:
                         print(f"[TRACKER WARNING] yfinance ^TWII 最新日期為 {last_bar_date}（非今日 {today_taipei()}），標記為舊資料，禁止觸發大盤警報。")
                 else:
                     current_index, yesterday_close = 0.0, 0.0
