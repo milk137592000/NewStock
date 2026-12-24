@@ -243,15 +243,28 @@ def run_tests():
     assert any("%B=" in s for s in eval_rv["triggered_strategies"])
     assert eval_rv["entry_score"] > eval_0050_t3["entry_score"] - 5
 
-    print("=== 3. 測試大盤下跌警報回歸檢查（含舊資料防護與統一 +/- 符號） ===")
-    res = check_market_drop(22700.0, 23000.0, state, config)
+    print("=== 3. 測試大盤下跌警報回歸檢查（含百分比模式、舊資料防護與統一 +/- 符號） ===")
+    pts_cfg = dict(config, DROP_MODE="points", DROP_THRESHOLD=500.0, DROP_STEP=100.0)
+    res = check_market_drop(22700.0, 23000.0, state, pts_cfg)
     assert len(res["messages"]) == 0
     assert res["today_change"] == -300.0
+
+    # 百分比模式：38,000 點跌 500 點 (-1.3%) 不觸發；跌 960 點 (-2.53%) 觸發 -2.5%
+    pct_cfg = dict(config, DROP_MODE="pct", DROP_PCT_THRESHOLD=2.5, DROP_PCT_STEP=1.0)
+    pct_state = _make_clean_state()
+    pct_state["yesterday_close"] = 38000.0
+    pct_state["wave_high"] = 38000.0
+    pct_state["wave_notified_drops"] = []
+    with patch("tracker.is_tw_stock_market_hours", return_value=True):
+        assert len(check_market_drop(37500.0, 38000.0, pct_state, pct_cfg, is_fresh=True)["messages"]) == 0
+        r_pct = check_market_drop(37040.0, 38000.0, pct_state, pct_cfg, is_fresh=True)
+        assert len(r_pct["messages"]) == 1 and "-2.5%" in r_pct["messages"][0]
+        assert "2.5%" in pct_state["today_notified_drops"]
 
     # 3a. 非今日最新資料 (stale fallback)：禁止觸發警報或汙染 state
     stale_state = _make_clean_state()
     stale_state["yesterday_close"] = 37271.13
-    res_stale = check_market_drop(38667.49, 39520.69, stale_state, config, is_fresh=False)
+    res_stale = check_market_drop(38667.49, 39520.69, stale_state, pts_cfg, is_fresh=False)
     assert len(res_stale["messages"]) == 0, "舊資料不得觸發大盤警報"
     assert stale_state["yesterday_close"] == 37271.13, "舊資料不得覆寫 yesterday_close"
     assert stale_state["today_notified_drops"] == [], "舊資料不得寫入 today_notified_drops"
@@ -261,7 +274,7 @@ def run_tests():
     live_state["yesterday_close"] = 39520.69
     live_state["wave_high"] = 39520.69
     with patch("tracker.is_tw_stock_market_hours", return_value=True):
-        res_down = check_market_drop(38667.49, 39520.69, live_state, config, is_fresh=True)
+        res_down = check_market_drop(38667.49, 39520.69, live_state, pts_cfg, is_fresh=True)
         assert len(res_down["messages"]) == 1
         assert "今日漲跌：-853.20 點" in res_down["messages"][0]
         assert "距波段高點：-853.20 點" in res_down["messages"][0]
@@ -270,7 +283,7 @@ def run_tests():
         live_state2 = _make_clean_state()
         live_state2["yesterday_close"] = 37000.0
         live_state2["wave_high"] = 39000.0
-        res_up_wave = check_market_drop(37500.0, 37000.0, live_state2, config, is_fresh=True)
+        res_up_wave = check_market_drop(37500.0, 37000.0, live_state2, pts_cfg, is_fresh=True)
         assert len(res_up_wave["messages"]) == 1
         assert "今日漲跌：+500.00 點" in res_up_wave["messages"][0]
         assert "距波段高點：-1500.00 點" in res_up_wave["messages"][0]

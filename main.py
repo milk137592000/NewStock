@@ -65,6 +65,9 @@ class ConfigUpdate(BaseModel):
     DISCORD_PROXY_URL: str = ""
     LINE_CHANNEL_ACCESS_TOKEN: str = ""
     LINE_USER_ID: str = ""
+    DROP_MODE: str = "pct"
+    DROP_PCT_THRESHOLD: float = 2.5
+    DROP_PCT_STEP: float = 1.0
     DROP_THRESHOLD: float
     DROP_STEP: float
     USE_KD_STRATEGY: bool
@@ -233,6 +236,9 @@ async def get_config():
         "DISCORD_CONFIGURED": bool(discord_url or discord_market or discord_signal or discord_daily),
         "LINE_CHANNEL_ACCESS_TOKEN_MASKED": masked_token,
         "LINE_USER_ID": config["LINE_USER_ID"],
+        "DROP_MODE": config["DROP_MODE"],
+        "DROP_PCT_THRESHOLD": config["DROP_PCT_THRESHOLD"],
+        "DROP_PCT_STEP": config["DROP_PCT_STEP"],
         "DROP_THRESHOLD": config["DROP_THRESHOLD"],
         "DROP_STEP": config["DROP_STEP"],
         "USE_KD_STRATEGY": config["USE_KD_STRATEGY"],
@@ -275,6 +281,9 @@ async def update_config(update_data: ConfigUpdate):
         f"DISCORD_PROXY_URL={proxy_to_save}",
         f"LINE_CHANNEL_ACCESS_TOKEN={token_to_save}",
         f"LINE_USER_ID={update_data.LINE_USER_ID.strip()}",
+        f"DROP_MODE={update_data.DROP_MODE if update_data.DROP_MODE in ('pct', 'points') else 'pct'}",
+        f"DROP_PCT_THRESHOLD={update_data.DROP_PCT_THRESHOLD}",
+        f"DROP_PCT_STEP={update_data.DROP_PCT_STEP}",
         f"DROP_THRESHOLD={update_data.DROP_THRESHOLD}",
         f"DROP_STEP={update_data.DROP_STEP}",
         f"USE_KD_STRATEGY={1 if update_data.USE_KD_STRATEGY else 0}",

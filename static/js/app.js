@@ -129,6 +129,9 @@ function initEventListeners() {
             DISCORD_PROXY_URL: document.getElementById('discord-proxy-url')?.value || '',
             LINE_CHANNEL_ACCESS_TOKEN: document.getElementById('line-token').value,
             LINE_USER_ID: document.getElementById('line-userid').value,
+            DROP_MODE: document.getElementById('drop-mode')?.value || 'pct',
+            DROP_PCT_THRESHOLD: parseFloat(document.getElementById('drop-pct-threshold')?.value || '2.5'),
+            DROP_PCT_STEP: parseFloat(document.getElementById('drop-pct-step')?.value || '1.0'),
             DROP_THRESHOLD: parseFloat(document.getElementById('drop-threshold').value),
             DROP_STEP: parseFloat(document.getElementById('drop-step').value),
             USE_KD_STRATEGY: document.getElementById('use-kd').checked,
@@ -303,6 +306,12 @@ async function fetchConfig() {
         if (proxyInput) proxyInput.value = data.DISCORD_PROXY_URL || '';
         document.getElementById('line-token').value = data.LINE_CHANNEL_ACCESS_TOKEN_MASKED || '';
         document.getElementById('line-userid').value = data.LINE_USER_ID || '';
+        const dm = document.getElementById('drop-mode');
+        if (dm) dm.value = data.DROP_MODE || 'pct';
+        const dpt = document.getElementById('drop-pct-threshold');
+        if (dpt) dpt.value = data.DROP_PCT_THRESHOLD ?? 2.5;
+        const dps = document.getElementById('drop-pct-step');
+        if (dps) dps.value = data.DROP_PCT_STEP ?? 1.0;
         document.getElementById('drop-threshold').value = data.DROP_THRESHOLD || 500;
         document.getElementById('drop-step').value = data.DROP_STEP || 100;
         document.getElementById('use-kd').checked = data.USE_KD_STRATEGY;
@@ -365,6 +374,12 @@ async function fetchStatus() {
         
         if (result.state) {
             twiiWaveHigh.textContent = `${result.state.wave_high.toLocaleString(undefined, { maximumFractionDigits: 2 })} 點`;
+            const lblDrop = document.getElementById('label-drop-threshold');
+            if (lblDrop && dropInfo.drop_mode === 'pct') {
+                lblDrop.textContent = `當日大跌警報門檻（-${dropInfo.drop_pct_threshold ?? 2.5}% ≈ -${dropInfo.effective_drop_threshold || 0} 點）`;
+            } else if (lblDrop) {
+                lblDrop.textContent = `當日大跌警報門檻（固定點數）`;
+            }
             
             // 渲染警報 Badge 狀態
             const bDrop500 = document.getElementById('badge-drop-500');

@@ -414,7 +414,7 @@
                         <h3><i class="fa-solid fa-bell-exclamation text-warning"></i> 目前警報觸發狀態</h3>
                         <div class="status-list">
                             <div class="status-item">
-                                <span class="item-title">當日下跌 500 點通知門檻</span>
+                                <span class="item-title" id="label-drop-threshold">當日大跌警報門檻（-2.5%）</span>
                                 <span class="badge" id="badge-drop-500">未觸發</span>
                             </div>
                             <div class="status-item">
@@ -665,13 +665,30 @@
                             </div>
                             <div class="divider"></div>
                             <h3><i class="fa-solid fa-sliders"></i> 追蹤警報參數</h3>
+                            <div class="form-group">
+                                <label for="drop-mode">大盤跌幅警報計算模式</label>
+                                <select id="drop-mode">
+                                    <option value="pct">百分比門檻（推薦：隨指數自動換算，不因點數放大失真）</option>
+                                    <option value="points">固定點數門檻</option>
+                                </select>
+                            </div>
                             <div class="form-row">
                                 <div class="form-group">
-                                    <label for="drop-threshold">大盤跌幅警報門檻 (點)</label>
+                                    <label for="drop-pct-threshold">跌幅百分比門檻 (%)</label>
+                                    <input type="number" id="drop-pct-threshold" min="0.5" max="10" step="0.1" value="2.5">
+                                </div>
+                                <div class="form-group">
+                                    <label for="drop-pct-step">後續每再跌多少 (%)</label>
+                                    <input type="number" id="drop-pct-step" min="0.2" max="5" step="0.1" value="1.0">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label for="drop-threshold">固定點數門檻 (點，選固定點數模式時生效)</label>
                                     <input type="number" id="drop-threshold" min="100" max="2000" required>
                                 </div>
                                 <div class="form-group">
-                                    <label for="drop-step">後續每再跌多少點通知 (點)</label>
+                                    <label for="drop-step">後續每再跌多少點 (點)</label>
                                     <input type="number" id="drop-step" min="50" max="1000" required>
                                 </div>
                             </div>
@@ -765,6 +782,6 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=23"></script>
+    <script src="/static/js/app.js?v=24"></script>
 </body>
 </html>

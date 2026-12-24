@@ -40,6 +40,9 @@ def get_env_config():
         "LINE_CHANNEL_ACCESS_TOKEN": os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "").strip(),
         "LINE_USER_ID": os.getenv("LINE_USER_ID", "").strip(),
         "APP_BASE_URL": os.getenv("APP_BASE_URL", "https://newstock-kmju.onrender.com").strip().rstrip("/"),
+        "DROP_MODE": os.getenv("DROP_MODE", "pct").strip().lower(),
+        "DROP_PCT_THRESHOLD": float(os.getenv("DROP_PCT_THRESHOLD", 2.5)),
+        "DROP_PCT_STEP": float(os.getenv("DROP_PCT_STEP", 1.0)),
         "DROP_THRESHOLD": float(os.getenv("DROP_THRESHOLD", 500)),
         "DROP_STEP": float(os.getenv("DROP_STEP", 100)),
         "USE_KD_STRATEGY": int(os.getenv("USE_KD_STRATEGY", 1)) == 1,
@@ -1170,7 +1173,14 @@ def check_market_drop(
         # 若先前誤抓前前日收盤（差 > 100 點），且以正確昨收重算並未跌破門檻，自動復原誤標記的今日通知關卡
         if old_y_close > 0 and abs(old_y_close - yesterday_close) > 100.0:
             recalc_drop = yesterday_close - current_index
-            if recalc_drop < config["DROP_THRESHOLD"] and state.get("today_notified_drops"):
+            recalc_drop_pct = (recalc_drop / yesterday_close * 100) if yesterday_close > 0 else 0.0
+            mode_check = config.get("DROP_MODE", "pct")
+            below_limit = (
+                recalc_drop_pct < config.get("DROP_PCT_THRESHOLD", 2.5)
+                if mode_check == "pct"
+                else recalc_drop < config["DROP_THRESHOLD"]
+            )
+            if below_limit and state.get("today_notified_drops"):
                 print(f"[STATE HEAL] 校正昨收後當日並未大跌 ({recalc_drop:+.2f})，清除先前誤寫入之 today_notified_drops。")
                 state["today_notified_drops"] = []
             if abs(state.get("wave_high", 0.0) - old_y_close) < 1.0:
@@ -1187,8 +1197,12 @@ def check_market_drop(
     today_change = current_index - y_close
     today_change_pct = (today_change / y_close * 100) if y_close > 0 else 0.0
     today_drop = -today_change
-    drop_threshold = config["DROP_THRESHOLD"]  # 預設 500 點
-    drop_step = config["DROP_STEP"]            # 預設 100 點
+    today_drop_pct = -today_change_pct
+    drop_mode = config.get("DROP_MODE", "pct")
+    drop_threshold = config["DROP_THRESHOLD"]            # 點數模式預設 500 點
+    drop_step = config["DROP_STEP"]                      # 點數模式預設 100 點
+    pct_threshold = float(config.get("DROP_PCT_THRESHOLD", 2.5))
+    pct_step = max(0.2, float(config.get("DROP_PCT_STEP", 1.0)))
 
     if today_change >= 0:
         today_change_desc = f"+{today_change:.2f} 點 (+{today_change_pct:.2f}%)"
@@ -1197,10 +1211,28 @@ def check_market_drop(
         today_change_desc = f"{today_change:.2f} 點 ({today_change_pct:.2f}%)"
         today_icon = "📉"
 
-    # 檢查是否達到當日下跌 500 點門檻（及後續每 100 點階層）
+    # 檢查是否達到當日下跌門檻（支援百分比模式自動隨指數換算，或舊版固定點數模式）
     today_triggered = False
-    today_max_level = 0
-    if today_drop >= drop_threshold:
+    today_level_label = ""
+    if drop_mode == "pct":
+        if today_drop_pct >= pct_threshold:
+            steps_n = int((today_drop_pct - pct_threshold) // pct_step)
+            cur_pct_lv = round(pct_threshold + steps_n * pct_step, 1)
+            cur_key = f"{cur_pct_lv:g}%"
+            if cur_key not in state["today_notified_drops"]:
+                levels_to_notify = []
+                for i in range(steps_n + 1):
+                    lv_val = round(pct_threshold + i * pct_step, 1)
+                    lv_key = f"{lv_val:g}%"
+                    if lv_key not in state["today_notified_drops"]:
+                        levels_to_notify.append(lv_val)
+                        state["today_notified_drops"].append(lv_key)
+                if levels_to_notify:
+                    today_triggered = True
+                    max_lv = max(levels_to_notify)
+                    est_pts = int(round(y_close * (max_lv / 100.0)))
+                    today_level_label = f"-{max_lv:g}% (約 -{est_pts} 點)"
+    elif today_drop >= drop_threshold:
         current_level = int(drop_threshold + ((today_drop - drop_threshold) // drop_step) * drop_step)
         if current_level not in state["today_notified_drops"]:
             levels_to_notify = []
@@ -1210,7 +1242,7 @@ def check_market_drop(
                     state["today_notified_drops"].append(lv)
             if levels_to_notify:
                 today_triggered = True
-                today_max_level = max(levels_to_notify)
+                today_level_label = f"-{max(levels_to_notify)} 點"
 
     # 波段累積漲跌計算（距波段高點：負值=從高點回落）
     if current_index > state["wave_high"]:
@@ -1222,11 +1254,30 @@ def check_market_drop(
     wave_diff = current_index - wave_high
     wave_diff_pct = (wave_diff / wave_high * 100) if wave_high > 0 else 0.0
     cumulative_drop = -wave_diff
+    cumulative_drop_pct = -wave_diff_pct
     wave_desc = f"{wave_diff:.2f} 點 ({wave_diff_pct:.2f}%)" if wave_diff < 0 else "0.00 點 (創波段新高)"
 
     wave_triggered = False
-    wave_max_level = 0
-    if cumulative_drop >= drop_threshold:
+    wave_level_label = ""
+    if drop_mode == "pct":
+        if cumulative_drop_pct >= pct_threshold:
+            steps_w = int((cumulative_drop_pct - pct_threshold) // pct_step)
+            cur_wp_lv = round(pct_threshold + steps_w * pct_step, 1)
+            cur_wkey = f"{cur_wp_lv:g}%"
+            if cur_wkey not in state["wave_notified_drops"]:
+                levels_to_notify = []
+                for i in range(steps_w + 1):
+                    lv_val = round(pct_threshold + i * pct_step, 1)
+                    lv_key = f"{lv_val:g}%"
+                    if lv_key not in state["wave_notified_drops"]:
+                        levels_to_notify.append(lv_val)
+                        state["wave_notified_drops"].append(lv_key)
+                if levels_to_notify:
+                    wave_triggered = True
+                    max_wlv = max(levels_to_notify)
+                    est_wpts = int(round(wave_high * (max_wlv / 100.0)))
+                    wave_level_label = f"-{max_wlv:g}% (約 -{est_wpts} 點)"
+    elif cumulative_drop >= drop_threshold:
         current_wave_level = int(drop_threshold + ((cumulative_drop - drop_threshold) // drop_step) * drop_step)
         if current_wave_level not in state["wave_notified_drops"]:
             levels_to_notify = []
@@ -1236,17 +1287,18 @@ def check_market_drop(
                     state["wave_notified_drops"].append(lv)
             if levels_to_notify:
                 wave_triggered = True
-                wave_max_level = max(levels_to_notify)
+                wave_level_label = f"-{max(levels_to_notify)} 點"
 
     # 組合通知訊息：統一使用「+ 上漲 / - 下跌」，欄位改用「今日漲跌」與「距波段高點」
     time_str = now_taipei().strftime('%Y-%m-%d %H:%M:%S')
+    threshold_tag = f"-{pct_threshold:g}%" if drop_mode == "pct" else f"破{int(drop_threshold)}點"
 
     if today_triggered and wave_triggered:
         msg = (
             f"🚨⚠️【大盤重大警報：當日暴跌 ＆ 波段累積擴大】\n"
             f"━━━━━━━━━━━━━━━━\n"
-            f"{today_icon} 今日漲跌：{today_change_desc} (已跌破 -{today_max_level} 點關卡)\n"
-            f"📉 距波段高點：{wave_desc} (已跌破 -{wave_max_level} 點關卡)\n"
+            f"{today_icon} 今日漲跌：{today_change_desc} (已跌破 {today_level_label} 關卡)\n"
+            f"📉 距波段高點：{wave_desc} (已跌破 {wave_level_label} 關卡)\n"
             f"━━━━━━━━━━━━━━━━\n"
             f"📊 當前大盤指數：{current_index:.2f}\n"
             f"↩️ 昨日收盤指數：{y_close:.2f}\n"
@@ -1257,10 +1309,10 @@ def check_market_drop(
         messages.append(msg)
     elif today_triggered:
         msg = (
-            f"⚠️【大盤當日下跌警報 (破{int(drop_threshold)}點)】\n"
+            f"⚠️【大盤當日下跌警報 ({threshold_tag})】\n"
             f"台股大盤今日跌幅擴大，已達警戒關卡！\n"
             f"━━━━━━━━━━━━━━━━\n"
-            f"{today_icon} 今日漲跌：{today_change_desc} (已跌破 -{today_max_level} 點關卡)\n"
+            f"{today_icon} 今日漲跌：{today_change_desc} (已跌破 {today_level_label} 關卡)\n"
             f"📉 距波段高點：{wave_desc}\n"
             f"━━━━━━━━━━━━━━━━\n"
             f"📊 當前大盤指數：{current_index:.2f}\n"
@@ -1272,10 +1324,10 @@ def check_market_drop(
         messages.append(msg)
     elif wave_triggered:
         msg = (
-            f"🚨【大盤波段累積下跌警報】\n"
+            f"🚨【大盤波段累積下跌警報 ({threshold_tag})】\n"
             f"台股大盤距波段高點跌幅已達警戒！\n"
             f"━━━━━━━━━━━━━━━━\n"
-            f"📉 距波段高點：{wave_desc} (已跌破 -{wave_max_level} 點關卡)\n"
+            f"📉 距波段高點：{wave_desc} (已跌破 {wave_level_label} 關卡)\n"
             f"{today_icon} 今日漲跌：{today_change_desc}\n"
             f"━━━━━━━━━━━━━━━━\n"
             f"📊 當前大盤指數：{current_index:.2f}\n"
@@ -1857,6 +1909,10 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                 "today_change_pct": drop_result["today_change_pct"],
                 "wave_diff": drop_result["wave_diff"],
                 "wave_diff_pct": drop_result["wave_diff_pct"],
+                "drop_mode": config.get("DROP_MODE", "pct"),
+                "drop_pct_threshold": config.get("DROP_PCT_THRESHOLD", 2.5),
+                "drop_pct_step": config.get("DROP_PCT_STEP", 1.0),
+                "effective_drop_threshold": round(yesterday_close * (config.get("DROP_PCT_THRESHOLD", 2.5) / 100.0)) if config.get("DROP_MODE", "pct") == "pct" else config.get("DROP_THRESHOLD", 500),
                 "index_stale": not index_is_fresh,
             }
         else:
