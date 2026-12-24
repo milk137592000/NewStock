@@ -472,86 +472,82 @@ WATCHLIST_ETF = {
 COOLDOWN_TRADING_DAYS = 20
 
 def get_twse_realtime() -> dict:
-    """從證交所 API 獲取即時大盤與所有追蹤 ETF 的盤中數據"""
+    """從證交所 API 獲取即時大盤與所有追蹤 ETF 的盤中數據（含標頭與重試保護）"""
     # 動態建立查詢字串
     etf_query = "|".join([f"{info['exchange']}_{code}.tw" for code, info in ETF_LIST.items()])
     url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_t00.tw|{etf_query}"
-    try:
-        response = requests.get(url, timeout=10)
-        if response.status_code == 200:
-            data = response.json()
-            if "msgArray" in data and len(data["msgArray"]) > 0:
-                result = {}
-                for item in data["msgArray"]:
-                    code = item.get("c")
-                    # z: 當前成交價 (大盤可能需要用特別處理，有些時段 z 是空字串，可以用 tv 或是昨日收盤 y + 漲跌計算)
-                    # y: 昨收價
-                    price_str = item.get("z", "")
-                    price = 0.0
-                    
-                    if price_str and price_str != "-":
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Referer": "https://mis.twse.com.tw/stock/index.jsp",
+    }
+    for attempt in range(2):
+        try:
+            response = requests.get(url, headers=headers, timeout=10)
+            if response.status_code == 200:
+                data = response.json()
+                if "msgArray" in data and len(data["msgArray"]) > 0:
+                    result = {}
+                    for item in data["msgArray"]:
+                        code = item.get("c")
+                        price_str = item.get("z", "")
+                        price = 0.0
+                        if price_str and price_str != "-":
+                            try:
+                                price = float(price_str.replace(",", ""))
+                            except ValueError:
+                                pass
+                        if price <= 0:
+                            a_str = item.get("a", "").split("_")[0]
+                            b_str = item.get("b", "").split("_")[0]
+                            a_val, b_val = 0.0, 0.0
+                            try:
+                                a_val = float(a_str.replace(",", "")) if a_str and a_str != "-" else 0.0
+                            except ValueError:
+                                pass
+                            try:
+                                b_val = float(b_str.replace(",", "")) if b_str and b_str != "-" else 0.0
+                            except ValueError:
+                                pass
+                            if a_val > 0 and b_val > 0:
+                                price = (a_val + b_val) / 2.0
+                            elif a_val > 0:
+                                price = a_val
+                            elif b_val > 0:
+                                price = b_val
+                        if price <= 0:
+                            try:
+                                price = float(item.get("y", "0").replace(",", ""))
+                            except ValueError:
+                                price = 0.0
                         try:
-                            price = float(price_str.replace(",", ""))
+                            yesterday_close = float(item.get("y", "0").replace(",", ""))
                         except ValueError:
-                            pass
-                            
-                    # 若 z 為空或 "-" (盤中成交揭示空隙)，改用最佳五檔買一賣一平均值
-                    if price <= 0:
-                        a_str = item.get("a", "").split("_")[0]
-                        b_str = item.get("b", "").split("_")[0]
-                        
-                        a_val = 0.0
-                        b_val = 0.0
-                        try:
-                            a_val = float(a_str.replace(",", "")) if a_str and a_str != "-" else 0.0
-                        except ValueError:
-                            pass
-                        try:
-                            b_val = float(b_str.replace(",", "")) if b_str and b_str != "-" else 0.0
-                        except ValueError:
-                            pass
-                            
-                        if a_val > 0 and b_val > 0:
-                            price = (a_val + b_val) / 2.0
-                        elif a_val > 0:
-                            price = a_val
-                        elif b_val > 0:
-                            price = b_val
-                            
-                    # 若都拿不到，最後使用昨日收盤價
-                    if price <= 0:
-                        try:
-                            price = float(item.get("y", "0").replace(",", ""))
-                        except ValueError:
-                            price = 0.0
-                            
-                    try:
-                        yesterday_close = float(item.get("y", "0").replace(",", ""))
-                    except ValueError:
-                        yesterday_close = 0.0
-                        
-                    name = item.get("n", "")
-                    trade_date_str = (item.get("d") or "").strip()
-                    trade_date = None
-                    if len(trade_date_str) == 8 and trade_date_str.isdigit():
-                        try:
-                            trade_date = date(
-                                int(trade_date_str[:4]),
-                                int(trade_date_str[4:6]),
-                                int(trade_date_str[6:8]),
-                            )
-                        except ValueError:
-                            trade_date = None
-                    result[code] = {
-                        "price": price,
-                        "yesterday_close": yesterday_close,
-                        "name": name,
-                        "time": item.get("tlong", ""),
-                        "trade_date": trade_date,
-                    }
-                return result
-    except Exception as e:
-        print(f"[TWSE API ERROR] 讀取證交所即時 API 異常: {e}")
+                            yesterday_close = 0.0
+                        name = item.get("n", "")
+                        trade_date_str = (item.get("d") or "").strip()
+                        trade_date = None
+                        if len(trade_date_str) == 8 and trade_date_str.isdigit():
+                            try:
+                                trade_date = date(
+                                    int(trade_date_str[:4]),
+                                    int(trade_date_str[4:6]),
+                                    int(trade_date_str[6:8]),
+                                )
+                            except ValueError:
+                                trade_date = None
+                        result[code] = {
+                            "price": price,
+                            "yesterday_close": yesterday_close,
+                            "name": name,
+                            "time": item.get("tlong", ""),
+                            "trade_date": trade_date,
+                        }
+                    if result:
+                        return result
+        except Exception as e:
+            print(f"[TWSE API ERROR] 第 {attempt + 1} 次讀取證交所即時 API 異常: {e}")
+        if attempt == 0:
+            time.sleep(0.8)
     return {}
 
 def calculate_kd(df: pd.DataFrame, period: int = 9) -> pd.DataFrame:
@@ -885,35 +881,59 @@ def get_weekly_indicators(
         "bb_std": bb_std,
     }
 
-def check_market_drop(current_index: float, yesterday_close: float, state: dict, config: dict) -> dict:
-    """檢查大盤下跌警報邏輯（含當日下跌與數日波段累積下跌）"""
+def check_market_drop(
+    current_index: float,
+    yesterday_close: float,
+    state: dict,
+    config: dict,
+    is_fresh: bool = True,
+) -> dict:
+    """檢查大盤下跌警報邏輯（含當日漲跌與距波段高點累積變化；統一 + 漲 / - 跌符號）"""
     today_str = today_taipei().isoformat()
     messages = []
-    
-    # 計算當日下跌與跌幅（供回傳與前端呈現）
-    y_close = state.get("yesterday_close", yesterday_close)
-    if y_close <= 0:
-        y_close = yesterday_close
-    today_drop = y_close - current_index if y_close > 0 else 0.0
-    cumulative_drop = state.get("wave_high", current_index) - current_index
+
+    # 計算展示用漲跌（統一：正值=上漲，負值=下跌）
+    y_close_preview = yesterday_close if (yesterday_close and yesterday_close > 0) else state.get("yesterday_close", 0.0)
+    today_change = current_index - y_close_preview if y_close_preview > 0 else 0.0
+    today_change_pct = (today_change / y_close_preview * 100) if y_close_preview > 0 else 0.0
+    today_drop = -today_change
+    wave_high_preview = state.get("wave_high", 0.0) or current_index
+    wave_diff = current_index - wave_high_preview
+    wave_diff_pct = (wave_diff / wave_high_preview * 100) if wave_high_preview > 0 else 0.0
+    cumulative_drop = -wave_diff
+
+    # 關鍵防護 0：若資料非今日最新交易日（例如證交所 API 暫時異常而退回前兩天 Yahoo 舊資料），嚴禁更新狀態或發送警報
+    if not is_fresh:
+        print(f"[MARKET GUARD] 大盤報價非今日最新資料，略過警報判定與狀態覆寫（不觸發通知）。")
+        return {
+            "messages": [],
+            "today_drop": today_drop,
+            "cumulative_drop": cumulative_drop,
+            "today_change": today_change,
+            "today_change_pct": today_change_pct,
+            "wave_diff": wave_diff,
+            "wave_diff_pct": wave_diff_pct,
+        }
 
     # 關鍵防護 1：若非台股交易時間（休市、夜間、清晨、週末），嚴格禁止觸發任何大盤跌幅警報
     if not is_tw_stock_market_hours():
         return {
             "messages": [],
             "today_drop": today_drop,
-            "cumulative_drop": cumulative_drop
+            "cumulative_drop": cumulative_drop,
+            "today_change": today_change,
+            "today_change_pct": today_change_pct,
+            "wave_diff": wave_diff,
+            "wave_diff_pct": wave_diff_pct,
         }
-    
+
     # 關鍵防護 2：跨日檢查與狀態重設只在台股交易日開盤時生效，防止半夜拿前一日殘留數據誤判
     if state["date"] != today_str:
         state["date"] = today_str
         state["yesterday_close"] = yesterday_close
         state["today_notified_drops"] = []
-        # wave_high 如果是 0，則以昨日收盤價初始化
         if state["wave_high"] <= 0:
             state["wave_high"] = yesterday_close
-        # 確保 ETF 進場訊號狀態結構完整 (保留冷卻期、階梯紀錄、年度次數與週提醒記錄，僅修復舊字串格式)
         for key in state.get("signals_notified", {}):
             if not isinstance(state["signals_notified"][key], dict):
                 state["signals_notified"][key] = {
@@ -926,30 +946,30 @@ def check_market_drop(current_index: float, yesterday_close: float, state: dict,
                     "trigger_count_this_year": 0
                 }
         print(f"[STATE RESET] 台股開盤跨日重設 {today_str}。昨收價設為 {yesterday_close}，波段最高點為 {state['wave_high']}")
-    
+
     # 2. 每次執行時，都用 TWSE API 回傳的 yesterday_close 校正 state
     if yesterday_close > 0 and abs(state["yesterday_close"] - yesterday_close) > 1.0:
         print(f"[STATE FIX] 校正 yesterday_close: {state['yesterday_close']:.2f} -> {yesterday_close:.2f} (來自 TWSE API)")
         state["yesterday_close"] = yesterday_close
-    
+
     y_close = state["yesterday_close"]
     if y_close <= 0:
         y_close = yesterday_close
         state["yesterday_close"] = y_close
-        
-    # 計算當日下跌與跌幅
-    today_drop = y_close - current_index
-    today_drop_pct = (today_drop / y_close * 100) if y_close > 0 else 0.0
+
+    # 計算當日漲跌（統一：+ 為上漲，- 為下跌）與下跌幅度（today_drop > 0 代表跌）
+    today_change = current_index - y_close
+    today_change_pct = (today_change / y_close * 100) if y_close > 0 else 0.0
+    today_drop = -today_change
     drop_threshold = config["DROP_THRESHOLD"]  # 預設 500 點
     drop_step = config["DROP_STEP"]            # 預設 100 點
-    
-    # 當日下跌字串標註
-    if today_drop > 0:
-        today_drop_desc = f"{today_drop:.2f} 點 (-{today_drop_pct:.2f}%)"
-        if today_drop >= drop_threshold:
-            today_drop_desc += f" (⚠️ 已超過 {int(drop_threshold)} 點門檻！)"
+
+    if today_change >= 0:
+        today_change_desc = f"+{today_change:.2f} 點 (+{today_change_pct:.2f}%)"
+        today_icon = "📈"
     else:
-        today_drop_desc = f"+{abs(today_drop):.2f} 點 (+{abs(today_drop_pct):.2f}%)"
+        today_change_desc = f"{today_change:.2f} 點 ({today_change_pct:.2f}%)"
+        today_icon = "📉"
 
     # 檢查是否達到當日下跌 500 點門檻（及後續每 100 點階層）
     today_triggered = False
@@ -965,17 +985,19 @@ def check_market_drop(current_index: float, yesterday_close: float, state: dict,
             if levels_to_notify:
                 today_triggered = True
                 today_max_level = max(levels_to_notify)
-                
-    # 波段累積下跌計算 (波段最高點 - 目前價)
+
+    # 波段累積漲跌計算（距波段高點：負值=從高點回落）
     if current_index > state["wave_high"]:
         state["wave_high"] = current_index
         state["wave_notified_drops"] = []
         print(f"[WAVE UPDATE] 大盤創波段新高：{current_index:.2f}，重設波段最高點與通知。")
-        
+
     wave_high = state["wave_high"]
-    cumulative_drop = wave_high - current_index
-    cumulative_drop_pct = (cumulative_drop / wave_high * 100) if wave_high > 0 else 0.0
-    
+    wave_diff = current_index - wave_high
+    wave_diff_pct = (wave_diff / wave_high * 100) if wave_high > 0 else 0.0
+    cumulative_drop = -wave_diff
+    wave_desc = f"{wave_diff:.2f} 點 ({wave_diff_pct:.2f}%)" if wave_diff < 0 else "0.00 點 (創波段新高)"
+
     wave_triggered = False
     wave_max_level = 0
     if cumulative_drop >= drop_threshold:
@@ -989,17 +1011,16 @@ def check_market_drop(current_index: float, yesterday_close: float, state: dict,
             if levels_to_notify:
                 wave_triggered = True
                 wave_max_level = max(levels_to_notify)
-                
-    # 組合通知訊息：確保每一則警報都同時包含「當日下跌點數」與「數日累積下跌」
+
+    # 組合通知訊息：統一使用「+ 上漲 / - 下跌」，欄位改用「今日漲跌」與「距波段高點」
     time_str = now_taipei().strftime('%Y-%m-%d %H:%M:%S')
-    
+
     if today_triggered and wave_triggered:
-        # 同一輪巡檢中，當日下跌與波段累積同時突破關卡：發送整合重大警報
         msg = (
             f"🚨⚠️【大盤重大警報：當日暴跌 ＆ 波段累積擴大】\n"
             f"━━━━━━━━━━━━━━━━\n"
-            f"📉 當日下跌點數：{today_drop:.2f} 點 (已突破 {today_max_level} 點關卡，-{today_drop_pct:.2f}%)\n"
-            f"📉 數日累積下跌：{cumulative_drop:.2f} 點 (已突破 {wave_max_level} 點關卡，-{cumulative_drop_pct:.2f}%)\n"
+            f"{today_icon} 今日漲跌：{today_change_desc} (已跌破 -{today_max_level} 點關卡)\n"
+            f"📉 距波段高點：{wave_desc} (已跌破 -{wave_max_level} 點關卡)\n"
             f"━━━━━━━━━━━━━━━━\n"
             f"📊 當前大盤指數：{current_index:.2f}\n"
             f"↩️ 昨日收盤指數：{y_close:.2f}\n"
@@ -1008,13 +1029,12 @@ def check_market_drop(current_index: float, yesterday_close: float, state: dict,
         )
         messages.append(msg)
     elif today_triggered:
-        # 當日下跌突破 500 點關卡
         msg = (
             f"⚠️【大盤當日下跌警報 (破{int(drop_threshold)}點)】\n"
             f"台股大盤今日跌幅擴大，已達警戒關卡！\n"
             f"━━━━━━━━━━━━━━━━\n"
-            f"📉 當日下跌點數：{today_drop:.2f} 點 (已突破 {today_max_level} 點關卡，-{today_drop_pct:.2f}%)\n"
-            f"📉 數日累積下跌：{cumulative_drop:.2f} 點 (距波段高點 -{cumulative_drop_pct:.2f}%)\n"
+            f"{today_icon} 今日漲跌：{today_change_desc} (已跌破 -{today_max_level} 點關卡)\n"
+            f"📉 距波段高點：{wave_desc}\n"
             f"━━━━━━━━━━━━━━━━\n"
             f"📊 當前大盤指數：{current_index:.2f}\n"
             f"↩️ 昨日收盤指數：{y_close:.2f}\n"
@@ -1023,13 +1043,12 @@ def check_market_drop(current_index: float, yesterday_close: float, state: dict,
         )
         messages.append(msg)
     elif wave_triggered:
-        # 數日波段累積突破關卡，訊息中也務必清楚顯示「當日下跌點數」
         msg = (
             f"🚨【大盤波段累積下跌警報】\n"
-            f"台股大盤波段累積跌幅已達警戒！\n"
+            f"台股大盤距波段高點跌幅已達警戒！\n"
             f"━━━━━━━━━━━━━━━━\n"
-            f"📉 數日累積下跌：{cumulative_drop:.2f} 點 (已突破 {wave_max_level} 點關卡，-{cumulative_drop_pct:.2f}%)\n"
-            f"📉 當日下跌點數：{today_drop_desc}\n"
+            f"📉 距波段高點：{wave_desc} (已跌破 -{wave_max_level} 點關卡)\n"
+            f"{today_icon} 今日漲跌：{today_change_desc}\n"
             f"━━━━━━━━━━━━━━━━\n"
             f"📊 當前大盤指數：{current_index:.2f}\n"
             f"↩️ 昨日收盤指數：{y_close:.2f}\n"
@@ -1037,11 +1056,15 @@ def check_market_drop(current_index: float, yesterday_close: float, state: dict,
             f"⏰ 觸發時間：{time_str}"
         )
         messages.append(msg)
-                
+
     return {
         "messages": messages,
         "today_drop": today_drop,
-        "cumulative_drop": cumulative_drop
+        "cumulative_drop": cumulative_drop,
+        "today_change": today_change,
+        "today_change_pct": today_change_pct,
+        "wave_diff": wave_diff,
+        "wave_diff_pct": wave_diff_pct,
     }
 
 def evaluate_etf_entry(code: str, etf_meta: dict, indicators: dict, config: dict) -> dict:
@@ -1377,19 +1400,25 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
         # 1. 取得即時數據與歷史數據
         realtime = get_twse_realtime()
 
-        # 大盤指數 (t00)
+        # 大盤指數 (t00)：嚴格檢查交易日期，避免 TWSE 異常時誤用 Yahoo 舊資料發送假警報
         t00_info = realtime.get("t00")
-        if t00_info:
+        index_is_fresh = False
+        if t00_info and t00_info.get("price", 0) > 0:
             current_index = t00_info["price"]
             yesterday_close = t00_info["yesterday_close"]
+            index_is_fresh = (t00_info.get("trade_date") == today_taipei())
         else:
             print("[TRACKER] 無法取得證交所即時大盤資料，改用 yfinance 備份數據")
             try:
                 twii = yf.Ticker("^TWII")
                 hist = _clean_ohlc_df(twii.history(period="5d"))
                 if hist is not None and not hist.empty:
+                    last_bar_date = hist.index[-1].date() if hasattr(hist.index[-1], "date") else None
                     current_index = float(hist.iloc[-1]["Close"])
                     yesterday_close = float(hist.iloc[-2]["Close"]) if len(hist) > 1 else current_index
+                    index_is_fresh = (last_bar_date == today_taipei())
+                    if not index_is_fresh:
+                        print(f"[TRACKER WARNING] yfinance ^TWII 最新日期為 {last_bar_date}（非今日 {today_taipei()}），標記為舊資料，禁止觸發大盤警報。")
                 else:
                     current_index, yesterday_close = 0.0, 0.0
             except Exception as e:
@@ -1424,10 +1453,10 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
         all_notifications = []
         routed_notifications = []
 
-        # 3. 檢查大盤下跌
+        # 3. 檢查大盤下跌（僅在今日最新報價時才允許更新狀態或發送警報）
         drop_info = {}
         if current_index > 0 and yesterday_close > 0:
-            drop_result = check_market_drop(current_index, yesterday_close, state, config)
+            drop_result = check_market_drop(current_index, yesterday_close, state, config, is_fresh=index_is_fresh)
             for m in drop_result["messages"]:
                 all_notifications.append(m)
                 routed_notifications.append((m, "market"))
@@ -1435,7 +1464,12 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                 "current_index": current_index,
                 "yesterday_close": yesterday_close,
                 "today_drop": drop_result["today_drop"],
-                "cumulative_drop": drop_result["cumulative_drop"]
+                "cumulative_drop": drop_result["cumulative_drop"],
+                "today_change": drop_result["today_change"],
+                "today_change_pct": drop_result["today_change_pct"],
+                "wave_diff": drop_result["wave_diff"],
+                "wave_diff_pct": drop_result["wave_diff_pct"],
+                "index_stale": not index_is_fresh,
             }
         else:
             print("[TRACKER WARNING] 大盤價格異常，跳過大盤跌幅檢查。")
@@ -1443,7 +1477,12 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                 "current_index": current_index,
                 "yesterday_close": yesterday_close,
                 "today_drop": 0.0,
-                "cumulative_drop": 0.0
+                "cumulative_drop": 0.0,
+                "today_change": 0.0,
+                "today_change_pct": 0.0,
+                "wave_diff": 0.0,
+                "wave_diff_pct": 0.0,
+                "index_stale": True,
             }
 
         # 4. 檢查所有 ETF 進場訊號（用多週期規則引擎）

@@ -216,9 +216,38 @@ def run_tests():
     assert any("%B=" in s for s in eval_rv["triggered_strategies"])
     assert eval_rv["entry_score"] > eval_0050_t3["entry_score"] - 5
 
-    print("=== 3. 測試大盤下跌警報回歸檢查 ===")
+    print("=== 3. 測試大盤下跌警報回歸檢查（含舊資料防護與統一 +/- 符號） ===")
     res = check_market_drop(22700.0, 23000.0, state, config)
     assert len(res["messages"]) == 0
+    assert res["today_change"] == -300.0
+
+    # 3a. 非今日最新資料 (stale fallback)：禁止觸發警報或汙染 state
+    stale_state = _make_clean_state()
+    stale_state["yesterday_close"] = 37271.13
+    res_stale = check_market_drop(38667.49, 39520.69, stale_state, config, is_fresh=False)
+    assert len(res_stale["messages"]) == 0, "舊資料不得觸發大盤警報"
+    assert stale_state["yesterday_close"] == 37271.13, "舊資料不得覆寫 yesterday_close"
+    assert stale_state["today_notified_drops"] == [], "舊資料不得寫入 today_notified_drops"
+
+    # 3b. 盤中真實大跌 -853.20：符號統一為負值 (-853.20 點)
+    live_state = _make_clean_state()
+    live_state["yesterday_close"] = 39520.69
+    live_state["wave_high"] = 39520.69
+    with patch("tracker.is_tw_stock_market_hours", return_value=True):
+        res_down = check_market_drop(38667.49, 39520.69, live_state, config, is_fresh=True)
+        assert len(res_down["messages"]) == 1
+        assert "今日漲跌：-853.20 點" in res_down["messages"][0]
+        assert "距波段高點：-853.20 點" in res_down["messages"][0]
+
+        # 3c. 波段仍低於高點但當日上漲 +500：顯示「今日漲跌：+500.00 點」，不再出現「當日下跌 +500」
+        live_state2 = _make_clean_state()
+        live_state2["yesterday_close"] = 37000.0
+        live_state2["wave_high"] = 39000.0
+        res_up_wave = check_market_drop(37500.0, 37000.0, live_state2, config, is_fresh=True)
+        assert len(res_up_wave["messages"]) == 1
+        assert "今日漲跌：+500.00 點" in res_up_wave["messages"][0]
+        assert "距波段高點：-1500.00 點" in res_up_wave["messages"][0]
+        assert "當日下跌點數" not in res_up_wave["messages"][0]
 
     print("=== 4. 測試 Yahoo Close=NaN 異常列清理與 JSON 安全消毒 ===")
     idx = pd.date_range("2026-12-01", periods=5, freq="B")

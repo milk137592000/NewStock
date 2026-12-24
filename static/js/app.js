@@ -332,12 +332,17 @@ async function fetchStatus() {
             twiiChange.textContent = `${diffSign}${diff.toFixed(2)} (${diffSign}${pct.toFixed(2)}%)`;
             twiiChange.className = `price-change ${diff >= 0 ? 'up' : 'down'}`;
             
-            twiiTodayDrop.textContent = `${dropInfo.today_drop.toFixed(2)} 點`;
-            twiiTodayDrop.className = dropInfo.today_drop > 0 ? 'text-danger' : 'text-success';
+            // 統一符號規則：+ 代表上漲(台股紅 text-success)，- 代表下跌(台股綠 text-danger)
+            const todayChange = dropInfo.today_change !== undefined ? dropInfo.today_change : -dropInfo.today_drop;
+            const todaySign = todayChange > 0 ? '+' : '';
+            twiiTodayDrop.textContent = `${todaySign}${todayChange.toFixed(2)} 點`;
+            twiiTodayDrop.className = todayChange >= 0 ? 'text-success' : 'text-danger';
             
-            if (twiiCumulativeDrop && dropInfo.cumulative_drop !== undefined) {
-                twiiCumulativeDrop.textContent = `${dropInfo.cumulative_drop.toFixed(2)} 點`;
-                twiiCumulativeDrop.className = dropInfo.cumulative_drop > 0 ? 'text-danger' : 'text-success';
+            if (twiiCumulativeDrop && (dropInfo.wave_diff !== undefined || dropInfo.cumulative_drop !== undefined)) {
+                const waveDiff = dropInfo.wave_diff !== undefined ? dropInfo.wave_diff : -dropInfo.cumulative_drop;
+                const waveSign = waveDiff > 0 ? '+' : '';
+                twiiCumulativeDrop.textContent = `${waveSign}${waveDiff.toFixed(2)} 點`;
+                twiiCumulativeDrop.className = waveDiff >= 0 ? 'text-success' : 'text-danger';
             }
         }
         
