@@ -348,6 +348,11 @@ body {
 }
 
 /* 分組標籤色彩 */
+.card-tag.group-bond {
+    background: rgba(16, 185, 129, 0.15);
+    border-color: rgba(16, 185, 129, 0.35);
+    color: #10b981;
+}
 .card-tag.group-low {
     background: rgba(56, 189, 248, 0.15);
     border-color: rgba(56, 189, 248, 0.3);

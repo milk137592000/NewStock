@@ -394,6 +394,7 @@ def save_state(state: dict):
 
 # 分組標籤
 GROUP_LABELS = {
+    "bond": "債券防禦組",
     "low_vol": "低波動組",
     "mid_vol": "中波動組",
     "high_vol": "高波動組",
@@ -401,6 +402,18 @@ GROUP_LABELS = {
 
 # 依波動屬性差異化的進場門檻、超賣標準與加碼倍數規則
 GROUP_RULES = {
+    "bond": {
+        "label": "債券防禦組",
+        "kd_offset": 10.0,        # 以設定檔 KD_LIMIT(預設20) + 10 = 30
+        "rsi_limit": 42.0,        # 債券週 RSI(14) 超賣門檻（較股票溫和）
+        "daily_rsi_limit": 38.0,  # 債券日 RSI(14) 超賣門檻
+        "bias_20w_limit": -1.5,   # 20 週均線負乖離超跌門檻 (%)
+        "tiers": [
+            (2.5, 1, 0.5, "債券溫和折價，可執行第 1 層分批加碼（0.5 倍）"),
+            (5.0, 2, 1.0, "債券中度折價，可執行第 2 層加碼（1.0 倍）"),
+            (8.0, 3, 1.5, "債券深度折價（殖利率相對甜區），建議執行第 3 層加碼（1.5 倍）"),
+        ],
+    },
     "low_vol": {
         "label": "低波動組",
         "kd_offset": 5.0,         # 以設定檔 KD_LIMIT(預設20) + 5 = 25
@@ -462,11 +475,11 @@ ETF_LIST = {
     "00858":  {"name": "永豐美國500大",    "yf": "00858.TWO",  "exchange": "otc",
                "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
     "00933B": {"name": "國泰10Y+金融債",   "yf": "00933B.TWO", "exchange": "otc",
-               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
+               "group": "bond",     "kd_limit": 30, "bb_std": 1.5},
     "00772B": {"name": "中信高評級公司債", "yf": "00772B.TWO", "exchange": "otc",
-               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
+               "group": "bond",     "kd_limit": 30, "bb_std": 1.5},
     "00719B": {"name": "元大美債1-3年",    "yf": "00719B.TWO", "exchange": "otc",
-               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
+               "group": "bond",     "kd_limit": 30, "bb_std": 1.5},
 }
 
 # 長線定期觀察與推薦候選池（尚未列入主儀表板卡片之衛星／延伸標的）
@@ -1333,88 +1346,142 @@ def evaluate_etf_entry(code: str, etf_meta: dict, indicators: dict, config: dict
             )
             kd_triggered = True
 
-    if config.get("USE_BOLLINGER_STRATEGY", True):
-        bb_std = indicators.get("bb_std", etf_meta.get("bb_std", 2.0))
-        if price < weekly_lower:
+    if group == "bond":
+        # 債券防禦組專用策略與評分：依年線／20週線相對位階、溫和回檔幅度與 RSI 判斷（不再套用股票 -7%/-18% 標準）
+        if config.get("USE_BOLLINGER_STRATEGY", True):
+            bb_std = indicators.get("bb_std", etf_meta.get("bb_std", 1.5))
+            if price < weekly_lower:
+                triggered_strategies.append(
+                    f"債券週線跌破布林下軌 ({price:.2f} < {weekly_lower:.2f}，σ={bb_std})"
+                )
+                oversold_triggered = True
+            elif bias_20w <= bias_20w_limit:
+                triggered_strategies.append(
+                    f"債券低於20週均線折價 ({bias_20w:.1f}% ≤ {bias_20w_limit:.1f}%)"
+                )
+                oversold_triggered = True
+        if below_ma200 and bias_200d is not None and bias_200d <= -1.0:
             triggered_strategies.append(
-                f"週線跌破布林下軌 ({price:.2f} < {weekly_lower:.2f}，σ={bb_std})"
+                f"年線下方債券折價區 (乖離 {bias_200d:+.1f}%)"
             )
             oversold_triggered = True
-        elif weekly_pct_b <= 0.08 and price < weekly_ma:
+        if weekly_rsi <= rsi_limit:
             triggered_strategies.append(
-                f"週線貼近布林下軌極端區 (%B={weekly_pct_b * 100:.1f}% ≤ 8%，σ={bb_std})"
-            )
-            oversold_triggered = True
-        elif bias_20w <= bias_20w_limit and daily_rsi <= 38.0:
-            triggered_strategies.append(
-                f"20週均線深度負乖離 ({bias_20w:.1f}% ≤ {bias_20w_limit:.0f}%，日RSI:{daily_rsi:.1f})"
+                f"債券週 RSI(14) 進入偏低超賣區 ({weekly_rsi:.1f} ≤ {rsi_limit:.0f})"
             )
             oversold_triggered = True
 
-    # 策略 C：RSI 超賣價值區（Wilder RSI 比單純 KD 更能捕捉波段真實超賣）
-    if weekly_rsi <= rsi_limit:
-        triggered_strategies.append(
-            f"週 RSI(14) 進入超賣價值區 ({weekly_rsi:.1f} ≤ {rsi_limit:.0f})"
-        )
-        oversold_triggered = True
-    elif below_ma200 and daily_rsi <= daily_rsi_limit:
-        triggered_strategies.append(
-            f"年線下方＋日 RSI(14) 超賣 ({daily_rsi:.1f} ≤ {daily_rsi_limit:.0f})"
-        )
-        oversold_triggered = True
+        bias_200d_safe = bias_200d if bias_200d is not None else 0.0
+        ma200_score = max(0.0, min(35.0, 22.0 - bias_200d_safe * 4.0))
+        ma20w_score = max(0.0, min(20.0, 12.0 - bias_20w * 3.0))
+        dd_score = min(25.0, (max(drop_pct, 0.0) / max(tier3_pct, 1.0)) * 25.0)
+        rsi_score = max(0.0, min(20.0, ((68.0 - weekly_rsi) / 28.0) * 20.0))
+        entry_score = int(round(min(100.0, ma200_score + ma20w_score + dd_score + rsi_score)))
 
-    # 策略 D：深跌價值區確認（避免緩跌熊市因布林通道撐開而錯過第 2/3 層加碼）
-    if not triggered_strategies and tier >= 2 and price < weekly_ma and weekly_rsi <= 45.0:
-        triggered_strategies.append(
-            f"第{tier}層深度回檔確認 (-{drop_pct:.1f}%，位於20週線下且週RSI:{weekly_rsi:.1f})"
-        )
+        if entry_score >= 75:
+            score_label = "🔥 債券折價甜區"
+        elif entry_score >= 55:
+            score_label = "✨ 合理收息配置區"
+        elif entry_score >= 30:
+            score_label = "🛡️ 中性偏高（定期定額）"
+        else:
+            score_label = "⚖️ 短線偏高（停泊現金為主）"
 
-    # 左側超跌 vs 右側止跌轉強判定 + 底部恐慌爆量換手偵測
-    if kd_triggered and (above_ma5 or weekly_kd_cross):
-        entry_style = "right_side"
-        style_label = "🚀 右側止跌轉強（已站上5日線或週KD轉折）"
-        execution_hint = "短線買盤開始承接，可依該層建議比例進場"
+        if kd_triggered and (above_ma5 or weekly_kd_cross):
+            entry_style = "right_side"
+            style_label = "🚀 殖利率回落・止跌轉穩"
+            execution_hint = "債價止穩回升，可分批補足債券防禦配置"
+        else:
+            entry_style = "left_side"
+            style_label = "🛡️ 債券收息／防禦配置"
+            execution_hint = "債券重視息收與防禦比例，適合定期定額慢慢補齊，不必追短線價差"
+
+        has_volume_capitulation = False
+        actionable = bool(triggered_strategies and tier >= 1)
+        observation_only = bool(triggered_strategies and tier == 0)
     else:
-        entry_style = "left_side"
-        style_label = "🛡️ 左側超跌低接（尚未站回5日線）"
-        execution_hint = "建議將該層資金拆成 2 筆分批承接，降低接刀風險"
+        if config.get("USE_BOLLINGER_STRATEGY", True):
+            bb_std = indicators.get("bb_std", etf_meta.get("bb_std", 2.0))
+            if price < weekly_lower:
+                triggered_strategies.append(
+                    f"週線跌破布林下軌 ({price:.2f} < {weekly_lower:.2f}，σ={bb_std})"
+                )
+                oversold_triggered = True
+            elif weekly_pct_b <= 0.08 and price < weekly_ma:
+                triggered_strategies.append(
+                    f"週線貼近布林下軌極端區 (%B={weekly_pct_b * 100:.1f}% ≤ 8%，σ={bb_std})"
+                )
+                oversold_triggered = True
+            elif bias_20w <= bias_20w_limit and daily_rsi <= 38.0:
+                triggered_strategies.append(
+                    f"20週均線深度負乖離 ({bias_20w:.1f}% ≤ {bias_20w_limit:.0f}%，日RSI:{daily_rsi:.1f})"
+                )
+                oversold_triggered = True
 
-    has_volume_capitulation = bool(vol_ratio_3d >= 1.8 and (price < weekly_ma or drop_pct >= tier1_pct))
+        # 策略 C：RSI 超賣價值區（Wilder RSI 比單純 KD 更能捕捉波段真實超賣）
+        if weekly_rsi <= rsi_limit:
+            triggered_strategies.append(
+                f"週 RSI(14) 進入超賣價值區 ({weekly_rsi:.1f} ≤ {rsi_limit:.0f})"
+            )
+            oversold_triggered = True
+        elif below_ma200 and daily_rsi <= daily_rsi_limit:
+            triggered_strategies.append(
+                f"年線下方＋日 RSI(14) 超賣 ({daily_rsi:.1f} ≤ {daily_rsi_limit:.0f})"
+            )
+            oversold_triggered = True
 
-    # 3. 校準後綜合進場評分 (0~100)：估值位階(45) + 動能超賣(30) + 訊號與量能(25)
-    valuation_score = min(35.0, (max(drop_pct, 0.0) / max(tier3_pct, 1.0)) * 35.0)
-    if below_ma200 and bias_200d is not None:
-        valuation_score += 4.0 + min(6.0, abs(bias_200d) * 0.6)
+        # 策略 D：深跌價值區確認（避免緩跌熊市因布林通道撐開而錯過第 2/3 層加碼）
+        if not triggered_strategies and tier >= 2 and price < weekly_ma and weekly_rsi <= 45.0:
+            triggered_strategies.append(
+                f"第{tier}層深度回檔確認 (-{drop_pct:.1f}%，位於20週線下且週RSI:{weekly_rsi:.1f})"
+            )
 
-    momentum_score = (
-        max(0.0, min(16.0, ((55.0 - weekly_rsi) / 23.0) * 16.0))
-        + max(0.0, min(8.0, ((52.0 - daily_rsi) / 24.0) * 8.0))
-        + max(0.0, min(6.0, (-bias_20w) * 0.5))
-    )
+        # 左側超跌 vs 右側止跌轉強判定 + 底部恐慌爆量換手偵測
+        if kd_triggered and (above_ma5 or weekly_kd_cross):
+            entry_style = "right_side"
+            style_label = "🚀 右側止跌轉強（已站上5日線或週KD轉折）"
+            execution_hint = "短線買盤開始承接，可依該層建議比例進場"
+        else:
+            entry_style = "left_side"
+            style_label = "🛡️ 左側超跌低接（尚未站回5日線）"
+            execution_hint = "建議將該層資金拆成 2 筆分批承接，降低接刀風險"
 
-    trigger_score = (
-        (11.0 + (2.0 if above_ma5 else 0.0) if kd_triggered else 0.0)
-        + (11.0 if oversold_triggered else 0.0)
-    )
-    if not kd_triggered and not oversold_triggered and triggered_strategies:
-        trigger_score = 12.0
-    if has_volume_capitulation:
-        trigger_score += 4.0
+        has_volume_capitulation = bool(vol_ratio_3d >= 1.8 and (price < weekly_ma or drop_pct >= tier1_pct))
 
-    entry_score = int(round(min(100.0, valuation_score + momentum_score + trigger_score)))
+        # 3. 校準後綜合進場評分 (0~100)：估值位階(45) + 動能超賣(30) + 訊號與量能(25)
+        valuation_score = min(35.0, (max(drop_pct, 0.0) / max(tier3_pct, 1.0)) * 35.0)
+        if below_ma200 and bias_200d is not None:
+            valuation_score += 4.0 + min(6.0, abs(bias_200d) * 0.6)
 
-    if entry_score >= 80:
-        score_label = "🔥 極佳黃金買點"
-    elif entry_score >= 65:
-        score_label = "⚡ 優質加碼點"
-    elif entry_score >= 50:
-        score_label = "✨ 偏低觀察點"
-    else:
-        score_label = "🌱 正常水位"
+        momentum_score = (
+            max(0.0, min(16.0, ((55.0 - weekly_rsi) / 23.0) * 16.0))
+            + max(0.0, min(8.0, ((52.0 - daily_rsi) / 24.0) * 8.0))
+            + max(0.0, min(6.0, (-bias_20w) * 0.5))
+        )
 
-    # 若策略有觸發但跌幅未達第 1 層門檻，僅列入觀察，不觸發買進推播與冷卻期鎖定
-    actionable = bool(triggered_strategies and tier >= 1)
-    observation_only = bool(triggered_strategies and tier == 0)
+        trigger_score = (
+            (11.0 + (2.0 if above_ma5 else 0.0) if kd_triggered else 0.0)
+            + (11.0 if oversold_triggered else 0.0)
+        )
+        if not kd_triggered and not oversold_triggered and triggered_strategies:
+            trigger_score = 12.0
+        if has_volume_capitulation:
+            trigger_score += 4.0
+
+        entry_score = int(round(min(100.0, valuation_score + momentum_score + trigger_score)))
+
+        if entry_score >= 80:
+            score_label = "🔥 極佳黃金買點"
+        elif entry_score >= 65:
+            score_label = "⚡ 優質加碼點"
+        elif entry_score >= 50:
+            score_label = "✨ 偏低觀察點"
+        else:
+            score_label = "🌱 正常水位"
+
+        # 若策略有觸發但跌幅未達第 1 層門檻，僅列入觀察，不觸發買進推播與冷卻期鎖定
+        actionable = bool(triggered_strategies and tier >= 1)
+        observation_only = bool(triggered_strategies and tier == 0)
 
     return {
         "group": group,
@@ -1507,7 +1574,7 @@ def check_etf_signals_weekly(code: str, etf_meta: dict, weekly_data: dict, state
         trigger_count = sig_state.get("trigger_count_this_year", 0) + 1
     else:
         title = f"📊【{name} ({code}) — 進場訊號觸發】"
-        cooldown_note = "✅ 不在冷卻期（本次觸發後進入 20 交易日冷卻保護）"
+        cooldown_note = "✅ 不在推播冷卻期（本次通知後 20 交易日內不重複洗版；若尚未買進仍維持買點狀態）"
         action_text = eval_res["tier_action"]
         trigger_count = sig_state.get("trigger_count_this_year", 0) + 1
 
@@ -1726,7 +1793,10 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
 
                     sig_state = state.get("signals_notified", {}).get(code, {})
                     cooldown_until = sig_state.get("cooldown_until", "") if isinstance(sig_state, dict) else ""
-                    in_cooldown = bool(cooldown_until and today_taipei().isoformat() <= cooldown_until)
+                    last_trigger_date = sig_state.get("last_trigger_date", "") if isinstance(sig_state, dict) else ""
+                    today_iso = today_taipei().isoformat()
+                    triggered_today = bool(last_trigger_date == today_iso)
+                    in_cooldown = bool(cooldown_until and today_iso <= cooldown_until)
                     last_tier = int(sig_state.get("last_trigger_tier", 0) or 0) if isinstance(sig_state, dict) else 0
                     last_drop = float(sig_state.get("last_trigger_drop_pct", 0.0) or 0.0) if isinstance(sig_state, dict) else 0.0
                     is_step_up = bool(
@@ -1735,8 +1805,11 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                         and eval_res["tier"] > last_tier
                         and (weekly["drop_from_high_pct"] - last_drop) >= 4.0
                     )
-                    cooling_hold = bool(in_cooldown and eval_res["actionable"] and not is_step_up)
+                    # 今日剛觸發者仍維持買進訊號綠燈，不可馬上反轉成「暫緩加碼」造成矛盾
+                    cooling_hold = bool(in_cooldown and eval_res["actionable"] and not is_step_up and not triggered_today)
 
+                    card_data["triggered_today"] = triggered_today
+                    card_data["last_trigger_date"] = last_trigger_date
                     card_data["in_cooldown"] = in_cooldown
                     card_data["cooldown_until"] = cooldown_until
                     card_data["trigger_count"] = sig_state.get("trigger_count_this_year", 0) if isinstance(sig_state, dict) else 0
@@ -1746,7 +1819,10 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                     for m in sig:
                         all_notifications.append(m)
                         routed_notifications.append((m, "signal"))
-                    card_data["signal"] = bool(len(sig) > 0 or (eval_res["actionable"] and not cooling_hold))
+                    if len(sig) > 0:
+                        card_data["triggered_today"] = True
+                        card_data["cooling_hold"] = False
+                    card_data["signal"] = bool(len(sig) > 0 or (eval_res["actionable"] and not card_data["cooling_hold"]))
 
                 etf_info[code] = card_data
 
@@ -1866,6 +1942,7 @@ def run_daily_etf_analysis(force: bool = False, send_line: bool = True) -> dict:
     # 分組清單彙整
     grouped_lines = []
     for grp_key, grp_title in [
+        ("bond", "債券防禦組（門檻 2.5%/5%/8%，重視相對年線位階）"),
         ("low_vol", "低波動組（門檻 7%/12%/18%）"),
         ("mid_vol", "中波動組（門檻 10%/15%/22%）"),
         ("high_vol", "高波動衛星組（門檻 15%/22%/30%）"),

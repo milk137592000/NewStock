@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/css/style.css?v=18">
+    <link rel="stylesheet" href="/static/css/style.css?v=19">
 </head>
 <body>
     <div class="app-container">
@@ -58,9 +58,9 @@
                         <div class="legend-group">
                             <span class="legend-group-label">進場訊號燈號</span>
                             <div class="legend-items">
-                                <span class="legend-chip"><span class="signal-badge buy legend-pill">買進訊號・第X層 (右側轉強 / 左側分批)</span> 已達跌幅門檻＋指標觸發；右側可單筆、左側建議拆 2 筆分批</span>
-                                <span class="legend-chip"><span class="signal-badge watch legend-pill">冷卻中暫緩加碼 / 偏低觀察</span> 20交易日冷卻期不重複買，或跌幅尚未達第1層</span>
-                                <span class="legend-chip"><span class="signal-badge legend-pill">無訊號</span> 正常水位，維持原有定期定額</span>
+                                <span class="legend-chip"><span class="signal-badge buy legend-pill">買進訊號・第X層 (右側轉強 / 左側分批)</span> 已達跌幅門檻＋指標觸發（當日觸發也會維持綠燈）</span>
+                                <span class="legend-chip"><span class="signal-badge watch legend-pill">買點維持（通知冷卻中）/ 偏低觀察</span> 20交易日內已推播過避免洗版（尚未買過仍可分批），或跌幅未達第1層</span>
+                                <span class="legend-chip"><span class="signal-badge legend-pill">無訊號</span> 正常水位（債券防禦組採年線/20週線獨立評分，不套用股票大跌門檻）</span>
                             </div>
                         </div>
                         <div class="legend-group">
@@ -328,7 +328,7 @@
                     <!-- 00933B 卡片 -->
                     <div class="card etf-card" id="card-00933B">
                         <div class="card-header">
-                            <span class="card-tag group-low">低波動組</span>
+                            <span class="card-tag group-bond">債券防禦組</span>
                             <i class="fa-solid fa-building-columns"></i>
                         </div>
                         <div class="card-body">
@@ -350,7 +350,7 @@
                     <!-- 00772B 卡片 -->
                     <div class="card etf-card" id="card-00772B">
                         <div class="card-header">
-                            <span class="card-tag group-low">低波動組</span>
+                            <span class="card-tag group-bond">債券防禦組</span>
                             <i class="fa-solid fa-vault"></i>
                         </div>
                         <div class="card-body">
@@ -372,7 +372,7 @@
                     <!-- 00719B 卡片 -->
                     <div class="card etf-card" id="card-00719B">
                         <div class="card-header">
-                            <span class="card-tag group-low">低波動組</span>
+                            <span class="card-tag group-bond">債券防禦組</span>
                             <i class="fa-solid fa-piggy-bank"></i>
                         </div>
                         <div class="card-body">
@@ -710,6 +710,6 @@
             </section>
         </main>
     </div>
-    <script src="/static/js/app.js?v=19"></script>
+    <script src="/static/js/app.js?v=20"></script>
 </body>
 </html>

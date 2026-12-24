@@ -409,6 +409,31 @@ def run_tests():
             for sym in [s.strip() for s in p_cfg[field].split("/")]:
                 assert sym in ETF_LIST, f"投組 {p_name}.{field} 推薦標的 {sym} 必須在主儀表板 ETF_LIST 中"
 
+    print("=== 8. 測試債券防禦組獨立評估規則 ===")
+    assert ETF_LIST["00933B"]["group"] == "bond"
+    assert ETF_LIST["00772B"]["group"] == "bond"
+    assert ETF_LIST["00719B"]["group"] == "bond"
+    # 00933B 目前在年線上方 +1.5%、離高點 -1.3%：獨立債券評分應落在中性定期定額區 (30~45)，而非股票公式的 3 分
+    bond_now = _make_weekly_sample(
+        price=15.68, high_52w=15.89, drop_from_high_pct=1.31,
+        weekly_K=78.3, weekly_D=79.2, weekly_RSI=55.7, daily_RSI=51.9,
+        weekly_MA=15.37, weekly_Lower=15.10, bias_20w=1.99, MA200=15.45,
+    )
+    ev_bond_now = evaluate_etf_entry("00933B", ETF_LIST["00933B"], bond_now, config)
+    assert ev_bond_now["group"] == "bond" and ev_bond_now["group_label"] == "債券防禦組"
+    assert 25 <= ev_bond_now["entry_score"] <= 45, f"債券目前合理偏高水位應約 30~40 分，實際 {ev_bond_now['entry_score']}"
+    assert not ev_bond_now["actionable"]
+
+    # 債券若回檔 -5.5%、位於年線下 -2.5%：應觸發第 2 層折價加碼且評分 >= 75
+    bond_dip = _make_weekly_sample(
+        price=15.01, high_52w=15.89, drop_from_high_pct=5.54,
+        weekly_K=24.0, weekly_D=28.0, weekly_RSI=39.0, daily_RSI=36.0,
+        weekly_MA=15.40, weekly_Lower=15.05, bias_20w=-2.53, MA200=15.40,
+    )
+    ev_bond_dip = evaluate_etf_entry("00933B", ETF_LIST["00933B"], bond_dip, config)
+    assert ev_bond_dip["tier"] == 2 and ev_bond_dip["actionable"]
+    assert ev_bond_dip["entry_score"] >= 75, f"債券折價區評分應 >= 75，實際 {ev_bond_dip['entry_score']}"
+
     print("\n所有測試皆通過！")
 
 

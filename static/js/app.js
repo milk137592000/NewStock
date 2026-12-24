@@ -443,13 +443,16 @@ function updateEtfCard(id, etfData, refClose) {
         }
     }
     
-    // 冷卻期狀態
+    // 通知冷卻期狀態（避免誤導為系統認定使用者已買進）
     if (cooldownEl) {
-        if (etfData.in_cooldown) {
-            cooldownEl.innerHTML = `<i class="fa-solid fa-clock"></i> 冷卻中 (至 ${etfData.cooldown_until || '?'})`;
+        if (etfData.triggered_today) {
+            cooldownEl.innerHTML = `<i class="fa-solid fa-bell"></i> 今日已推播（至 ${etfData.cooldown_until || '?'} 前不重複通知）`;
+            cooldownEl.className = 'cooldown-status ready';
+        } else if (etfData.in_cooldown) {
+            cooldownEl.innerHTML = `<i class="fa-solid fa-clock"></i> 通知冷卻至 ${etfData.cooldown_until || '?'}（已買過則暫緩）`;
             cooldownEl.className = 'cooldown-status cooling';
         } else {
-            cooldownEl.innerHTML = '<i class="fa-solid fa-check-circle"></i> 可加碼';
+            cooldownEl.innerHTML = '<i class="fa-solid fa-check-circle"></i> 無通知冷卻';
             cooldownEl.className = 'cooldown-status ready';
         }
     }
@@ -471,7 +474,7 @@ function updateEtfCard(id, etfData, refClose) {
         } else if (etfData.cooling_hold) {
             const tierTag = etfData.entry_tier ? `・第${etfData.entry_tier}層` : '';
             badgeEl.className = 'signal-badge watch';
-            badgeEl.textContent = `冷卻中暫緩加碼${tierTag}`;
+            badgeEl.textContent = `買點維持${tierTag} (通知冷卻中)`;
         } else if (etfData.observation_only) {
             badgeEl.className = 'signal-badge watch';
             badgeEl.textContent = '偏低觀察 (未達第1層跌幅)';
