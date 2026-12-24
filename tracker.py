@@ -597,7 +597,7 @@ def get_yahoo_tw_realtime(symbols: list[str] | None = None) -> dict:
     encoded_syms = quote(",".join(clean_syms), safe=",.")
     url = f"https://tw.stock.yahoo.com/_td-stock/api/resource/StockServices.stockList;symbols={encoded_syms}"
     headers = {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "User-Agent": "Mozilla/5.0",
         "Referer": "https://tw.stock.yahoo.com/",
     }
     try:
@@ -644,13 +644,14 @@ def get_yahoo_chart_quote(symbol: str = "^TWII") -> dict | None:
     """透過 Yahoo Finance chart/v8 (range=1d) 取得單一標的即時價與正確昨收價（chartPreviousClose），避免歷史日線缺 Close=None 抓錯前前日收盤"""
     encoded = quote(symbol, safe="")
     headers = {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "User-Agent": "Mozilla/5.0",
     }
     for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
         url = f"https://{host}/v8/finance/chart/{encoded}?range=1d&interval=1d"
         try:
             resp = requests.get(url, headers=headers, timeout=8)
             if resp.status_code != 200:
+                print(f"[YAHOO CHART ERROR] {host} {symbol} HTTP {resp.status_code}")
                 continue
             results = resp.json().get("chart", {}).get("result") or []
             if not results:
