@@ -24,8 +24,8 @@ PORTFOLIO_FILE = os.path.join(BASE_DIR, "portfolio.json")
 # 常見台股 ETF / 個股資產分類字典（未知代號會自動向 Yahoo Finance 偵測 .TW / .TWO）
 ASSET_CATALOG: dict[str, dict[str, Any]] = {
     # 台股核心市值型
-    "0050":   {"name": "元大台灣50",       "yf": "0050.TW",    "category": "tw_core",     "group": "mid_vol",  "overlap": "tw50",   "note": "追蹤臺灣50指數，台股大型市值核心"},
-    "006208": {"name": "富邦台50",         "yf": "006208.TW",  "category": "tw_core",     "group": "mid_vol",  "overlap": "tw50",   "note": "追蹤臺灣50指數（與0050完全相同，內扣費用較低）"},
+    "0050":   {"name": "元大台灣50",       "yf": "0050.TW",    "category": "tw_core",     "group": "mid_vol",  "overlap": "tw50",   "note": "追蹤臺灣50指數，規模最大享最低級距內扣費率（約0.095%~0.096%），已於2025/6完成1拆4"},
+    "006208": {"name": "富邦台50",         "yf": "006208.TW",  "category": "tw_core",     "group": "mid_vol",  "overlap": "tw50",   "note": "追蹤臺灣50指數（與0050級距相同，因規模較小實際內扣約0.14%~0.1425%）"},
     "00692":  {"name": "富邦公司治理",     "yf": "00692.TW",   "category": "tw_core",     "group": "mid_vol",  "overlap": "tw_lg",  "note": "台股大型權值＋公司治理篩選"},
     "00850":  {"name": "元大臺灣ESG永續",  "yf": "00850.TW",   "category": "tw_core",     "group": "mid_vol",  "overlap": "tw_lg",  "note": "台股大型永續權值"},
     "0051":   {"name": "元大中型100",      "yf": "0051.TW",    "category": "tw_core",     "group": "mid_vol",  "overlap": "",       "note": "台股中型成長股"},
@@ -468,9 +468,9 @@ def analyze_portfolio(
         if r["category"] == "single_stock" and r["weight_pct"] > max_single_limit:
             r["holding_advice"] = "單股超配・暫緩加碼"
         elif r["code"] == "0050" and any(x["code"] == "006208" for x in rows):
-            r["holding_advice"] = "與006208重疊・新資金擇一"
+            r["holding_advice"] = "內扣更低・新資金優先集中"
         elif r["code"] == "006208" and any(x["code"] == "0050" for x in rows):
-            r["holding_advice"] = "低費用・續抱核心"
+            r["holding_advice"] = "與0050重疊・續抱免急賣"
         elif cat_gap <= -5.0:
             if r["signal_actionable"]:
                 r["holding_advice"] = "低配且達買點・優先加碼"

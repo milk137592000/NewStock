@@ -1116,6 +1116,16 @@ body {
     font-size: 0.88rem;
     width: 100%;
 }
+.portfolio-table th,
+.portfolio-table td {
+    white-space: nowrap;
+    vertical-align: middle;
+}
+.portfolio-table td .card-tag {
+    display: inline-block;
+    white-space: nowrap;
+    line-height: 1.25;
+}
 .portfolio-table input {
     min-width: 72px;
     max-width: 96px;
