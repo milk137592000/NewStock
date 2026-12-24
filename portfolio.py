@@ -266,6 +266,7 @@ def analyze_portfolio(
     profile: str = "balanced",
     fetch_market_data: bool = True,
     price_overrides: dict[str, float] | None = None,
+    budget: float = 20000.0,
 ) -> dict[str, Any]:
     """分析持股配置、重疊風險、集中度、技術位階與具體再平衡行動建議"""
     if profile not in PROFILE_TARGETS:
@@ -526,6 +527,72 @@ def analyze_portfolio(
     total_pnl = (total_value - total_cost) if has_any_cost else None
     total_pnl_pct = ((total_value - total_cost) / total_cost * 100.0) if (has_any_cost and total_cost > 0) else None
 
+    # 6. 依目前持股缺口與投入預算試算建議買進金額與股數（排除單一個股與已超配類別）
+    budget_val = max(0.0, float(budget or 0.0))
+    buy_plan = []
+    if budget_val > 0 and total_value > 0:
+        underweight_cats = [
+            a for a in allocation
+            if a["category"] != "single_stock" and a["gap_amount"] < -100.0
+        ]
+        if underweight_cats:
+            total_gap = sum(abs(a["gap_amount"]) for a in underweight_cats)
+            default_picks = {
+                "tw_core": "0050",
+                "tw_dividend": "00878",
+                "global_eq": "00646",
+                "bond": "00933B",
+            }
+            for a in sorted(underweight_cats, key=lambda x: x["gap_amount"]):
+                cat = a["category"]
+                alloc_amt = budget_val * (abs(a["gap_amount"]) / total_gap)
+                if alloc_amt < 500:
+                    continue
+                # 若該類別已持有標的，優先集中至內扣低／分數最高的既有標的，避免越買越散
+                cat_rows = [r for r in rows if r["category"] == cat and r["price"] > 0]
+                if cat == "tw_core":
+                    pick = next((r for r in cat_rows if r["code"] == "0050"), None) or (cat_rows[0] if cat_rows else None)
+                elif cat == "global_eq":
+                    # 若同時有 00646 / 00858，優先集中在較低費率或分數高者
+                    pick = next((r for r in cat_rows if r["code"] == "00646"), None) or (cat_rows[0] if cat_rows else None)
+                elif cat == "bond":
+                    pick = next((r for r in cat_rows if r["code"] == "00933B"), None) or (cat_rows[0] if cat_rows else None)
+                elif cat_rows:
+                    pick = max(cat_rows, key=lambda x: (x["entry_score"] or 0))
+                else:
+                    pick = None
+
+                if pick:
+                    pick_code = pick["code"]
+                    pick_name = pick["name"]
+                    pick_price = float(pick["price"])
+                    pick_score = pick["entry_score"]
+                    pick_style = pick["entry_style"]
+                else:
+                    pick_code = default_picks.get(cat, "")
+                    pick_meta = infer_asset_meta(pick_code)
+                    pick_name = pick_meta["name"]
+                    pick_price = float(price_overrides.get(pick_code, 0.0)) if price_overrides else 0.0
+                    pick_score = None
+                    pick_style = ""
+
+                est_shares = int(alloc_amt // pick_price) if pick_price > 0 else 0
+                style_tip = "右側轉強可單筆" if pick_style == "right_side" else ("左側建議拆2筆分批" if pick_style == "left_side" else "依紀律定期定額")
+                buy_plan.append({
+                    "category": cat,
+                    "category_label": a["label"],
+                    "category_color": a["color"],
+                    "code": pick_code,
+                    "name": pick_name,
+                    "price": pick_price,
+                    "allocated_amount": round(alloc_amt),
+                    "estimated_shares": est_shares,
+                    "gap_amount": round(abs(a["gap_amount"])),
+                    "weight_share_pct": round((alloc_amt / budget_val) * 100.0, 1),
+                    "entry_score": pick_score,
+                    "reason": f"缺口約 ${abs(a['gap_amount']):,.0f}（{a['actual_pct']:.1f}% → 目標 {a['target_pct']:.0f}%）｜{style_tip}",
+                })
+
     return sanitize_json_data({
         "profile": profile,
         "profile_label": profile_cfg["label"],
@@ -541,6 +608,8 @@ def analyze_portfolio(
         "allocation": allocation,
         "warnings": warnings,
         "actions": actions,
+        "budget": budget_val,
+        "buy_plan": buy_plan,
         "holdings": rows,
         "analyzed_at": now_taipei().isoformat(),
     })

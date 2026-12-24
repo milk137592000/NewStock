@@ -1153,16 +1153,20 @@ function initPortfolioEvents() {
         });
     }
 
-    const btnBatch = document.getElementById('btn-pf-batch');
-    if (btnBatch) {
-        btnBatch.addEventListener('click', async () => {
-            const text = document.getElementById('pf-batch-text')?.value || '';
-            if (!text.trim()) {
-                showNotification('請先貼上批次持股文字', 'error');
-                return;
-            }
-            await saveAndAnalyzePortfolio([], text);
+    const btnCalc = document.getElementById('btn-pf-calc-budget');
+    if (btnCalc) {
+        btnCalc.addEventListener('click', () => {
+            const b = parseFloat(document.getElementById('pf-budget-input')?.value || '20000') || 20000;
+            try { localStorage.setItem('tw_tracker_budget_v1', String(b)); } catch {}
+            syncHoldingsFromTableInputs();
+            saveAndAnalyzePortfolio(currentHoldings);
         });
+    }
+
+    const savedBudget = localStorage.getItem('tw_tracker_budget_v1');
+    const budgetEl = document.getElementById('pf-budget-input');
+    if (budgetEl && savedBudget && Number(savedBudget) > 0) {
+        budgetEl.value = savedBudget;
     }
 
     const btnExport = document.getElementById('btn-portfolio-export');
@@ -1229,8 +1233,9 @@ function syncHoldingsFromTableInputs() {
 
 async function loadPortfolioData() {
     const localPf = getLocalPortfolio();
+    const budget = parseFloat(document.getElementById('pf-budget-input')?.value || '20000') || 20000;
     try {
-        const res = await fetch('/api/portfolio');
+        const res = await fetch(`/api/portfolio?budget=${encodeURIComponent(budget)}`);
         const json = await res.json();
         const serverHoldings = json?.data?.holdings || [];
         const serverUpdated = json?.updated_at || '';
@@ -1242,7 +1247,7 @@ async function loadPortfolioData() {
             const syncRes = await fetch('/api/portfolio', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ holdings: localPf.holdings, profile: localPf.profile || 'balanced' }),
+                body: JSON.stringify({ holdings: localPf.holdings, profile: localPf.profile || 'balanced', budget }),
             });
             const syncJson = await syncRes.json();
             if (syncJson.success && syncJson.data) {
@@ -1264,6 +1269,7 @@ async function loadPortfolioData() {
 
 async function saveAndAnalyzePortfolio(holdings, batchText = '') {
     const profile = document.getElementById('portfolio-profile')?.value || 'balanced';
+    const budget = parseFloat(document.getElementById('pf-budget-input')?.value || '20000') || 20000;
     const btn = document.getElementById('btn-portfolio-analyze');
     if (btn) {
         btn.disabled = true;
@@ -1273,7 +1279,7 @@ async function saveAndAnalyzePortfolio(holdings, batchText = '') {
         const res = await fetch('/api/portfolio', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ holdings, profile, batch_text: batchText }),
+            body: JSON.stringify({ holdings, profile, batch_text: batchText, budget }),
         });
         const json = await res.json();
         if (res.ok && json.success && json.data) {
@@ -1397,12 +1403,34 @@ function renderPortfolio(data, updatedAt) {
             : '<div class="log-empty">新增持股後將產生客製化調整方向。</div>';
     }
 
+    // 本次預算建議買進量
+    const buyPlanWrap = document.getElementById('portfolio-buy-plan');
+    if (buyPlanWrap) {
+        const plan = data.buy_plan || [];
+        if (plan.length === 0) {
+            buyPlanWrap.innerHTML = '<div class="log-empty">目前各類別已達標或尚未輸入持股，暫無明顯低配缺口需補強。</div>';
+        } else {
+            buyPlanWrap.innerHTML = plan.map(p => `
+                <div class="buyplan-card">
+                    <div class="buyplan-top">
+                        <span class="card-tag" style="color:${p.category_color};border-color:${p.category_color}55;">${p.category_label}</span>
+                        <span class="text-muted" style="font-size:0.78rem;">佔預算 ${p.weight_share_pct}%</span>
+                    </div>
+                    <div><b>${p.code} ${p.name}</b></div>
+                    <div class="buyplan-amt">建議投入 ${fmtMoney(p.allocated_amount)}</div>
+                    <div class="buyplan-shares">約 <b>${p.estimated_shares.toLocaleString()} 股</b>（現價 $${(p.price || 0).toFixed(2)}）</div>
+                    <div class="buyplan-reason">${p.reason}</div>
+                </div>
+            `).join('');
+        }
+    }
+
     // 持股明細表
     const tbody = document.getElementById('portfolio-table-body');
     if (tbody) {
         const rows = data.holdings || [];
         if (rows.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="12" class="log-empty">尚無持股，請於上方輸入代號與股數，或展開「批次貼上匯入」。</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="12" class="log-empty">尚無持股，請於上方輸入代號與股數新增。</td></tr>';
         } else {
             tbody.innerHTML = rows.map(r => {
                 const pnlText = r.pnl !== null && r.pnl !== undefined
@@ -1416,7 +1444,13 @@ function renderPortfolio(data, updatedAt) {
                         <td><b>${r.code}</b></td>
                         <td>${r.name}</td>
                         <td><span class="card-tag" style="color:${r.category_color};border-color:${r.category_color}55;">${r.category_label}</span></td>
-                        <td><input type="number" class="pf-edit-shares" value="${r.shares}" step="any" min="0"></td>
+                        <td>
+                            <div class="pf-step-wrap">
+                                <button type="button" class="pf-step-btn" data-step="-100" data-code="${r.code}">-100</button>
+                                <input type="number" class="pf-edit-shares" value="${r.shares}" step="any" min="0" style="width:76px;">
+                                <button type="button" class="pf-step-btn" data-step="100" data-code="${r.code}">+100</button>
+                            </div>
+                        </td>
                         <td><input type="number" class="pf-edit-cost" value="${r.avg_cost ?? ''}" placeholder="選填" step="any" min="0"></td>
                         <td>$${(r.price || 0).toFixed(2)}</td>
                         <td>${fmtMoney(r.market_value)}</td>
@@ -1428,6 +1462,19 @@ function renderPortfolio(data, updatedAt) {
                     </tr>
                 `;
             }).join('');
+
+            tbody.querySelectorAll('.pf-step-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const code = btn.getAttribute('data-code');
+                    const delta = Number(btn.getAttribute('data-step') || 0);
+                    const tr = tbody.querySelector(`tr[data-code="${code}"]`);
+                    const inp = tr?.querySelector('.pf-edit-shares');
+                    if (inp) {
+                        const nextVal = Math.max(0, (parseFloat(inp.value || '0') + delta));
+                        inp.value = nextVal;
+                    }
+                });
+            });
 
             tbody.querySelectorAll('.pf-btn-del').forEach(btn => {
                 btn.addEventListener('click', () => {

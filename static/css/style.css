@@ -393,6 +393,86 @@ body {
 .drop-value.drop-high { color: #fb923c; }
 .drop-value.drop-severe { color: #f87171; }
 
+/* 依預算試算建議買進量與快速增減按鈕 */
+.buyplan-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 0.85rem;
+}
+.buyplan-header h3 {
+    margin: 0;
+}
+.buyplan-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    font-size: 0.88rem;
+}
+.buyplan-controls input {
+    width: 120px;
+    background: rgba(15, 23, 42, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 8px;
+    color: #fff;
+    padding: 0.35rem 0.55rem;
+}
+.buyplan-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 0.85rem;
+}
+.buyplan-card {
+    background: rgba(15, 23, 42, 0.65);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    border-radius: 12px;
+    padding: 0.85rem 0.95rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+.buyplan-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.4rem;
+}
+.buyplan-amt {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #4ade80;
+}
+.buyplan-shares {
+    font-size: 0.88rem;
+    color: #e2e8f0;
+}
+.buyplan-reason {
+    font-size: 0.78rem;
+    color: #94a3b8;
+    line-height: 1.4;
+}
+.pf-step-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    white-space: nowrap;
+}
+.pf-step-btn {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #e2e8f0;
+    border-radius: 6px;
+    padding: 0.18rem 0.38rem;
+    font-size: 0.72rem;
+    cursor: pointer;
+}
+.pf-step-btn:hover {
+    background: rgba(99, 102, 241, 0.35);
+}
+
 /* 進場評分 80+ 自動雷達區塊 */
 .radar-panel {
     background: linear-gradient(135deg, rgba(239, 68, 68, 0.08), rgba(245, 158, 11, 0.06));

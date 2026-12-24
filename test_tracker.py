@@ -344,6 +344,8 @@ def run_tests():
     assert "00858 + 00646" in warn_titles or "00646 + 00858" in warn_titles, "應偵測出 00646 與 00858 S&P500 重疊"
     assert "3706" in warn_titles, "應偵測出單一個股 3706 集中風險超過 10%"
     assert pf_res["tw_exposure_pct"] > 75.0
+    assert len(pf_res["buy_plan"]) >= 1, "應依持股缺口與預算產生 buy_plan 建議買進股數"
+    assert sum(p["allocated_amount"] for p in pf_res["buy_plan"]) <= 20050
     json.dumps(pf_res, allow_nan=False)
 
     print("=== 7. 測試 Yahoo 奇摩即時報價解析與推薦標的主儀表板一致性 ===")

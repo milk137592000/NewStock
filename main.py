@@ -384,6 +384,7 @@ class PortfolioPayload(BaseModel):
     holdings: list[dict] = []
     profile: str = "balanced"
     batch_text: str = ""
+    budget: float = 20000.0
 
 class SignalResponsePayload(BaseModel):
     code: str
@@ -465,11 +466,15 @@ def respond_to_signal(payload: SignalResponsePayload):
     }
 
 @app.get("/api/portfolio")
-def get_portfolio_status():
+def get_portfolio_status(budget: float = 20000.0):
     """讀取已儲存持股並執行即時分析建議"""
     try:
         saved = load_portfolio()
-        analysis = analyze_portfolio(saved.get("holdings", []), profile=saved.get("profile", "balanced"))
+        analysis = analyze_portfolio(
+            saved.get("holdings", []),
+            profile=saved.get("profile", "balanced"),
+            budget=budget,
+        )
         return {
             "success": True,
             "updated_at": saved.get("updated_at", ""),
@@ -486,7 +491,11 @@ def update_portfolio(payload: PortfolioPayload):
         if payload.batch_text and payload.batch_text.strip():
             holdings = parse_batch_holdings_text(payload.batch_text)
         saved = save_portfolio(holdings, profile=payload.profile)
-        analysis = analyze_portfolio(saved.get("holdings", []), profile=saved.get("profile", "balanced"))
+        analysis = analyze_portfolio(
+            saved.get("holdings", []),
+            profile=saved.get("profile", "balanced"),
+            budget=payload.budget,
+        )
         return {
             "success": True,
             "updated_at": saved.get("updated_at", ""),
@@ -503,7 +512,7 @@ def analyze_portfolio_ephemeral(payload: PortfolioPayload):
         holdings = payload.holdings
         if payload.batch_text and payload.batch_text.strip():
             holdings = parse_batch_holdings_text(payload.batch_text)
-        analysis = analyze_portfolio(holdings, profile=payload.profile)
+        analysis = analyze_portfolio(holdings, profile=payload.profile, budget=payload.budget)
         return {"success": True, "data": analysis}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"分析持股失敗: {e}")
