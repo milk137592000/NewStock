@@ -48,13 +48,13 @@ ASSET_CATALOG: dict[str, dict[str, Any]] = {
     "00926":  {"name": "凱基全球菁英55",   "yf": "00926.TW",   "category": "global_eq",   "group": "mid_vol",  "overlap": "",       "note": "全球跨產業精選"},
     "00645":  {"name": "富邦日本",         "yf": "00645.TW",   "category": "global_eq",   "group": "mid_vol",  "overlap": "",       "note": "日本東證核心"},
     # 債券防禦
-    "00933B": {"name": "國泰10Y+金融債",   "yf": "00933B.TWO", "category": "bond",        "group": "low_vol",  "overlap": "",       "note": "長天期投資級金融債，具利率波動風險與配息緩衝"},
-    "00772B": {"name": "中信高評級公司債", "yf": "00772B.TWO", "category": "bond",        "group": "low_vol",  "overlap": "",       "note": "高評級投資等級公司債"},
-    "00719B": {"name": "元大美債1-3年",    "yf": "00719B.TWO", "category": "bond",        "group": "low_vol",  "overlap": "",       "note": "短天期美債，適合當現金加碼子彈桶"},
-    "00679B": {"name": "元大美債20年",     "yf": "00679B.TWO", "category": "bond",        "group": "low_vol",  "overlap": "",       "note": "長天期美國公債（利率波動較大）"},
-    "00687B": {"name": "國泰20年美債",     "yf": "00687B.TWO", "category": "bond",        "group": "low_vol",  "overlap": "",       "note": "長天期美國公債（利率波動較大）"},
-    "00751B": {"name": "元大AAA至A公司債", "yf": "00751B.TWO", "category": "bond",        "group": "low_vol",  "overlap": "",       "note": "投資等級公司債"},
-    "00720B": {"name": "元大投資級公司債", "yf": "00720B.TWO", "category": "bond",        "group": "low_vol",  "overlap": "",       "note": "投資等級公司債"},
+    "00933B": {"name": "國泰10Y+金融債",   "yf": "00933B.TWO", "category": "bond",        "group": "bond",     "overlap": "",       "note": "長天期投資級金融債，具利率波動風險與配息緩衝"},
+    "00772B": {"name": "中信高評級公司債", "yf": "00772B.TWO", "category": "bond",        "group": "bond",     "overlap": "",       "note": "高評級投資等級公司債"},
+    "00719B": {"name": "元大美債1-3年",    "yf": "00719B.TWO", "category": "bond",        "group": "bond",     "overlap": "",       "note": "短天期美債，適合當現金加碼子彈桶"},
+    "00679B": {"name": "元大美債20年",     "yf": "00679B.TWO", "category": "bond",        "group": "bond",     "overlap": "",       "note": "長天期美國公債（利率波動較大）"},
+    "00687B": {"name": "國泰20年美債",     "yf": "00687B.TWO", "category": "bond",        "group": "bond",     "overlap": "",       "note": "長天期美國公債（利率波動較大）"},
+    "00751B": {"name": "元大AAA至A公司債", "yf": "00751B.TWO", "category": "bond",        "group": "bond",     "overlap": "",       "note": "投資等級公司債"},
+    "00720B": {"name": "元大投資級公司債", "yf": "00720B.TWO", "category": "bond",        "group": "bond",     "overlap": "",       "note": "投資等級公司債"},
     # 常見台股個股
     "3706":   {"name": "神達",             "yf": "3706.TW",    "category": "single_stock", "group": "high_vol", "overlap": "",      "note": "伺服器／電子代工個股，波動高於大盤ETF"},
     "2330":   {"name": "台積電",           "yf": "2330.TW",    "category": "single_stock", "group": "mid_vol",  "overlap": "tw50",  "note": "台股權王（已佔0050/006208高權重）"},
@@ -112,7 +112,7 @@ def infer_asset_meta(code: str) -> dict[str, Any]:
     if c.endswith("B") and c.startswith("00"):
         return {
             "code": c, "name": c, "yf": f"{c}.TWO", "category": "bond",
-            "group": "low_vol", "overlap": "", "note": "債券型 ETF",
+            "group": "bond", "overlap": "", "note": "債券型 ETF",
         }
     if c.startswith("00"):
         return {
@@ -573,6 +573,9 @@ def analyze_portfolio(
                     pick_meta = infer_asset_meta(pick_code)
                     pick_name = pick_meta["name"]
                     pick_price = float(price_overrides.get(pick_code, 0.0)) if price_overrides else 0.0
+                    if pick_price <= 0 and fetch_market_data and pick_code:
+                        live_p, _ = _fetch_live_quote_yahoo(pick_meta["yf"])
+                        pick_price = float(live_p or 0.0)
                     pick_score = None
                     pick_style = ""
 

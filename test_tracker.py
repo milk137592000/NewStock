@@ -485,6 +485,11 @@ def run_tests():
         hit_909 = next(h for h in radar["hits"] if h["code"] == "00909")
         assert hit_909["risk_note"] != "", "高波動主題型深度超跌應附上風險提醒"
 
+    # 測試 portfolio.py 債券防禦組 group 同步
+    from portfolio import ASSET_CATALOG, infer_asset_meta
+    assert ASSET_CATALOG["00933B"]["group"] == "bond"
+    assert infer_asset_meta("00999B")["group"] == "bond"
+
     print("\n所有測試皆通過！")
 
 
