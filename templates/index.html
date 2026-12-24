@@ -357,6 +357,47 @@
                     </div>
                 </div>
 
+                <!-- 手動新增與批次貼上匯入（置頂並預設展開，方便立即貼上） -->
+                <div class="card portfolio-editor-card" style="margin-bottom: 1.5rem;">
+                    <h3><i class="fa-solid fa-pen-to-square text-info"></i> 手動更新持股清單</h3>
+                    <div class="portfolio-add-row">
+                        <input type="text" id="pf-input-code" placeholder="代號 (例: 0050、00933B、00646)">
+                        <input type="number" id="pf-input-shares" placeholder="股數 (例: 1000)" step="any" min="0">
+                        <input type="number" id="pf-input-cost" placeholder="買進均價 (選填)" step="any" min="0">
+                        <button id="btn-pf-add" type="button" class="btn btn-secondary"><i class="fa-solid fa-plus"></i> 加入／更新</button>
+                    </div>
+                    <details class="portfolio-batch-details" open>
+                        <summary><i class="fa-solid fa-file-import"></i> 批次貼上匯入（一次更新全部持股）</summary>
+                        <p class="batch-hint">每行一檔，格式為「<code>代號 股數</code>」或「<code>代號 股數 均價</code>」（可用空白或逗號分隔）。</p>
+                        <textarea id="pf-batch-text" rows="6" placeholder="0050 1000&#10;00646 500&#10;00933B 1000"></textarea>
+                        <button id="btn-pf-batch" type="button" class="btn btn-primary"><i class="fa-solid fa-upload"></i> 以貼上內容取代並分析</button>
+                    </details>
+
+                    <div class="biweekly-table-container" style="margin-top: 1rem;">
+                        <table class="biweekly-table portfolio-table">
+                            <thead>
+                                <tr>
+                                    <th>代號</th>
+                                    <th>名稱</th>
+                                    <th>類別</th>
+                                    <th>持有股數</th>
+                                    <th>均價 (選填)</th>
+                                    <th>市價</th>
+                                    <th>市值</th>
+                                    <th>佔比</th>
+                                    <th>損益</th>
+                                    <th>距52週高 / 評分</th>
+                                    <th>建議</th>
+                                    <th>操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="portfolio-table-body">
+                                <tr><td colspan="12" class="log-empty">尚無持股，請於上方「批次貼上匯入」貼上持股並按按鈕，或單筆輸入新增。</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
                 <!-- 配置圖表 + 目標比較 -->
                 <div class="portfolio-charts-grid">
                     <div class="card">
@@ -386,47 +427,6 @@
                         <div id="portfolio-actions" class="advice-list">
                             <div class="log-empty">新增持股後將產生客製化調整方向。</div>
                         </div>
-                    </div>
-                </div>
-
-                <!-- 手動新增與批次貼上匯入 -->
-                <div class="card portfolio-editor-card">
-                    <h3><i class="fa-solid fa-pen-to-square text-info"></i> 手動更新持股清單</h3>
-                    <div class="portfolio-add-row">
-                        <input type="text" id="pf-input-code" placeholder="代號 (例: 0050、00933B、3706)">
-                        <input type="number" id="pf-input-shares" placeholder="股數 (例: 5304)" step="any" min="0">
-                        <input type="number" id="pf-input-cost" placeholder="買進均價 (選填)" step="any" min="0">
-                        <button id="btn-pf-add" type="button" class="btn btn-secondary"><i class="fa-solid fa-plus"></i> 加入／更新</button>
-                    </div>
-                    <details class="portfolio-batch-details">
-                        <summary><i class="fa-solid fa-file-import"></i> 批次貼上匯入（一次更新全部持股）</summary>
-                        <p class="batch-hint">每行一檔，格式為「<code>代號 股數</code>」或「<code>代號 股數 均價</code>」（可用空白或逗號分隔）。</p>
-                        <textarea id="pf-batch-text" rows="5" placeholder="0050 5304&#10;3706 1540&#10;00713 1133"></textarea>
-                        <button id="btn-pf-batch" type="button" class="btn btn-secondary"><i class="fa-solid fa-upload"></i> 以貼上內容取代並分析</button>
-                    </details>
-
-                    <div class="biweekly-table-container" style="margin-top: 1rem;">
-                        <table class="biweekly-table portfolio-table">
-                            <thead>
-                                <tr>
-                                    <th>代號</th>
-                                    <th>名稱</th>
-                                    <th>類別</th>
-                                    <th>持有股數</th>
-                                    <th>均價 (選填)</th>
-                                    <th>市價</th>
-                                    <th>市值</th>
-                                    <th>佔比</th>
-                                    <th>損益</th>
-                                    <th>距52週高 / 評分</th>
-                                    <th>建議</th>
-                                    <th>操作</th>
-                                </tr>
-                            </thead>
-                            <tbody id="portfolio-table-body">
-                                <tr><td colspan="12" class="log-empty">尚無持股，請於上方輸入代號與股數，或展開「批次貼上匯入」。</td></tr>
-                            </tbody>
-                        </table>
                     </div>
                 </div>
             </section>
