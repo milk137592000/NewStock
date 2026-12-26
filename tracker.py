@@ -777,15 +777,25 @@ def get_merged_realtime(include_watchlist: bool = False) -> dict:
                     f"（大盤={t00_src['price']:.2f}，昨收={t00_src['yesterday_close']:.2f}，日期={t00_src['trade_date']}）"
                 )
 
-    # 最後防線：若大盤 t00 仍缺漏或非今日資料，改打 Yahoo Finance chart/v8 (range=1d) 取得精準昨收 chartPreviousClose
+    # 最後防線：若大盤 t00 仍缺漏或 chart/v8 有更新交易日資料，才覆蓋（保留 Yahoo 奇摩更精準的小數兩位昨收）
     if not _is_valid_today(merged.get("t00")):
         chart_t00 = get_yahoo_chart_quote("^TWII")
         if chart_t00:
-            merged["t00"] = chart_t00
-            print(
-                f"[REALTIME MERGE] 已透過 Yahoo chart/v8 (range=1d) 補齊大盤"
-                f"（現價={chart_t00['price']:.2f}，昨收={chart_t00['yesterday_close']:.2f}，日期={chart_t00['trade_date']}）"
+            existing_t00 = merged.get("t00")
+            ex_date = existing_t00.get("trade_date") if existing_t00 else None
+            ch_date = chart_t00.get("trade_date")
+            should_replace = (
+                not existing_t00
+                or existing_t00.get("price", 0) <= 0
+                or existing_t00.get("yesterday_close", 0) <= 0
+                or (ch_date is not None and (ex_date is None or ch_date > ex_date))
             )
+            if should_replace:
+                merged["t00"] = chart_t00
+                print(
+                    f"[REALTIME MERGE] 已透過 Yahoo chart/v8 (range=1d) 補齊大盤"
+                    f"（現價={chart_t00['price']:.2f}，上個交易日收盤={chart_t00['yesterday_close']:.2f}，日期={chart_t00['trade_date']}）"
+                )
     return merged
 
 def calculate_kd(df: pd.DataFrame, period: int = 9) -> pd.DataFrame:
@@ -1321,7 +1331,7 @@ def check_market_drop(
             f"📉 距波段高點：{wave_desc} (已跌破 {wave_level_label} 關卡)\n"
             f"━━━━━━━━━━━━━━━━\n"
             f"📊 當前大盤指數：{current_index:.2f}\n"
-            f"↩️ 昨日收盤指數：{y_close:.2f}\n"
+            f"↩️ 上個交易日收盤指數：{y_close:.2f}\n"
             f"🏔️ 波段最高指數：{wave_high:.2f}\n"
             f"🎨 燈號說明：🔴 紅卡＝大盤警報｜+ 為上漲、- 為下跌\n"
             f"⏰ 觸發時間：{time_str}"
@@ -1336,7 +1346,7 @@ def check_market_drop(
             f"📉 距波段高點：{wave_desc}\n"
             f"━━━━━━━━━━━━━━━━\n"
             f"📊 當前大盤指數：{current_index:.2f}\n"
-            f"↩️ 昨日收盤指數：{y_close:.2f}\n"
+            f"↩️ 上個交易日收盤指數：{y_close:.2f}\n"
             f"🏔️ 波段最高指數：{wave_high:.2f}\n"
             f"🎨 燈號說明：🔴 紅卡＝大盤警報｜+ 為上漲、- 為下跌\n"
             f"⏰ 觸發時間：{time_str}"
@@ -1351,7 +1361,7 @@ def check_market_drop(
             f"{today_icon} 今日漲跌：{today_change_desc}\n"
             f"━━━━━━━━━━━━━━━━\n"
             f"📊 當前大盤指數：{current_index:.2f}\n"
-            f"↩️ 昨日收盤指數：{y_close:.2f}\n"
+            f"↩️ 上個交易日收盤指數：{y_close:.2f}\n"
             f"🏔️ 波段最高指數：{wave_high:.2f}\n"
             f"🎨 燈號說明：🔴 紅卡＝大盤警報｜+ 為上漲、- 為下跌\n"
             f"⏰ 觸發時間：{time_str}"

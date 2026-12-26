@@ -280,6 +280,8 @@ def run_tests():
         assert len(res_down["messages"]) == 1
         assert "今日漲跌：-853.20 點" in res_down["messages"][0]
         assert "距波段高點：-853.20 點" in res_down["messages"][0]
+        assert "上個交易日收盤指數：39520.69" in res_down["messages"][0]
+        assert "昨日收盤指數" not in res_down["messages"][0]
 
         # 3c. 波段仍低於高點但當日上漲 +500：顯示「今日漲跌：+500.00 點」，不再出現「當日下跌 +500」
         live_state2 = _make_clean_state()
