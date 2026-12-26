@@ -75,22 +75,22 @@ PROFILE_TARGETS: dict[str, dict[str, Any]] = {
         "label": "穩健平衡（推薦）",
         "targets": {"tw_core": 40.0, "tw_dividend": 15.0, "global_eq": 30.0, "bond": 15.0, "single_stock": 0.0},
         "max_single_stock_pct": 10.0,
-        "suggest_eq": "00646 / 00858 / 00916",
-        "suggest_bond": "00933B / 00772B / 00719B",
+        "suggest_eq": "00646 / 00662",
+        "suggest_bond": "00933B",
     },
     "growth": {
         "label": "積極成長",
         "targets": {"tw_core": 40.0, "tw_dividend": 5.0, "global_eq": 45.0, "bond": 10.0, "single_stock": 0.0},
         "max_single_stock_pct": 15.0,
-        "suggest_eq": "00646 / 00662 / 00858 / 00916",
-        "suggest_bond": "00719B / 00933B",
+        "suggest_eq": "00646 / 00662 / 00830",
+        "suggest_bond": "00933B",
     },
     "defensive": {
         "label": "防禦收息",
         "targets": {"tw_core": 25.0, "tw_dividend": 30.0, "global_eq": 20.0, "bond": 25.0, "single_stock": 0.0},
         "max_single_stock_pct": 8.0,
-        "suggest_eq": "00646 / 00916",
-        "suggest_bond": "00772B / 00933B / 00719B",
+        "suggest_eq": "00646",
+        "suggest_bond": "00933B",
     },
 }
 

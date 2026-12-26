@@ -444,8 +444,8 @@ def run_tests():
         assert heal_state["wave_high"] == 37766.5
         assert heal_state["wave_notified_drops"] == []
 
-    # 驗證儀表板 13 檔、無與觀察池重複，且所有投組推薦標的皆位於儀表板 ETF_LIST
-    assert len(ETF_LIST) == 13, f"ETF_LIST 應有 13 檔，實際 {len(ETF_LIST)}"
+    # 驗證精簡後儀表板 5 檔、無與觀察池重複，且所有投組推薦標的皆位於儀表板 ETF_LIST
+    assert len(ETF_LIST) == 5, f"ETF_LIST 應有 5 檔，實際 {len(ETF_LIST)}"
     overlap_codes = set(ETF_LIST.keys()) & set(WATCHLIST_ETF.keys())
     assert not overlap_codes, f"ETF_LIST 與 WATCHLIST_ETF 不可重複：{overlap_codes}"
     from portfolio import PROFILE_TARGETS
@@ -456,8 +456,6 @@ def run_tests():
 
     print("=== 8. 測試債券防禦組獨立評估規則 ===")
     assert ETF_LIST["00933B"]["group"] == "bond"
-    assert ETF_LIST["00772B"]["group"] == "bond"
-    assert ETF_LIST["00719B"]["group"] == "bond"
     # 00933B 目前在年線上方 +1.5%、離高點 -1.3%：獨立債券評分應落在中性定期定額區 (30~45)，而非股票公式的 3 分
     bond_now = _make_weekly_sample(
         price=15.68, high_52w=15.89, drop_from_high_pct=1.31,

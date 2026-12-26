@@ -412,7 +412,7 @@ async function fetchStatus() {
         // 渲染所有 ETF 卡片
         const etfInfo = result.etf_info || {};
         latestEtfInfo = etfInfo;
-        const etfIds = ['0050', '00646', '00692', '00850', '00662', '00830', '00878', '00713', '00916', '00858', '00933B', '00772B', '00719B'];
+        const etfIds = ['0050', '00646', '00662', '00830', '00933B'];
         etfIds.forEach(id => {
             updateEtfCard(id, etfInfo[id], result.state?.yesterday_close);
         });

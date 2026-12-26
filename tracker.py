@@ -414,10 +414,7 @@ def load_state() -> dict:
         "wave_notified_drops": [],
         "signals_notified": {
             code: dict(default_signal_state) for code in
-            [
-                "0050", "00646", "00692", "00850", "00662", "00830", "00878", "00713",
-                "00916", "00858", "00933B", "00772B", "00719B",
-            ]
+            ["0050", "00646", "00662", "00830", "00933B"]
         },
         "last_biweekly_date": ""
     }
@@ -505,33 +502,17 @@ GROUP_RULES = {
     },
 }
 
-# 追蹤的 ETF 清單定義（含分組參數；涵蓋所有儀表板推薦標的）
+# 追蹤的 ETF 清單定義（精簡保留未來會持續評估／加碼的 5 檔核心與衛星標的）
 ETF_LIST = {
     "00646":  {"name": "元大S&P500",       "yf": "00646.TW",   "exchange": "tse",
                "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
     "0050":   {"name": "元大台灣50",       "yf": "0050.TW",    "exchange": "tse",
                "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0},
-    "00692":  {"name": "富邦公司治理",     "yf": "00692.TW",   "exchange": "tse",
-               "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0},
-    "00850":  {"name": "元大臺灣ESG永續",  "yf": "00850.TW",   "exchange": "tse",
-               "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0},
-    "00878":  {"name": "國泰永續高股息",   "yf": "00878.TW",   "exchange": "tse",
-               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
-    "00713":  {"name": "元大台灣高息低波", "yf": "00713.TW",   "exchange": "tse",
-               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
     "00662":  {"name": "富邦NASDAQ",       "yf": "00662.TW",   "exchange": "tse",
                "group": "high_vol", "kd_limit": 15, "bb_std": 2.3},
     "00830":  {"name": "國泰費城半導體",   "yf": "00830.TW",   "exchange": "tse",
                "group": "high_vol", "kd_limit": 15, "bb_std": 2.3},
-    "00916":  {"name": "國泰全球品牌50",   "yf": "00916.TW",   "exchange": "tse",
-               "group": "mid_vol",  "kd_limit": 20, "bb_std": 2.0},
-    "00858":  {"name": "永豐美國500大",    "yf": "00858.TWO",  "exchange": "otc",
-               "group": "low_vol",  "kd_limit": 25, "bb_std": 1.8},
     "00933B": {"name": "國泰10Y+金融債",   "yf": "00933B.TWO", "exchange": "otc",
-               "group": "bond",     "kd_limit": 30, "bb_std": 1.5},
-    "00772B": {"name": "中信高評級公司債", "yf": "00772B.TWO", "exchange": "otc",
-               "group": "bond",     "kd_limit": 30, "bb_std": 1.5},
-    "00719B": {"name": "元大美債1-3年",    "yf": "00719B.TWO", "exchange": "otc",
                "group": "bond",     "kd_limit": 30, "bb_std": 1.5},
 }
 
