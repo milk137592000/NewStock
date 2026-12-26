@@ -22,6 +22,9 @@ from tracker import (
     get_yahoo_chart_quote,
     get_merged_realtime,
     record_signal_response,
+    is_tw_trading_day,
+    get_twse_holidays,
+    run_daily_etf_analysis,
     ETF_LIST,
     WATCHLIST_ETF,
     today_taipei,
@@ -387,8 +390,10 @@ def run_tests():
         assert yh_out["00933B"]["price"] == 15.68
         assert yh_out["00933B"]["trade_date"] == date(2026, 12, 24)
 
-    # 測試 get_merged_realtime 在 TWSE 回空時自動補齊 Yahoo 奇摩即時報價
-    with patch("tracker.get_twse_realtime", return_value={}), patch("tracker.get_yahoo_tw_realtime", return_value=yh_out):
+    # 測試 get_merged_realtime 在 TWSE 回空時自動補齊 Yahoo 奇摩即時報價（固定日期避免跨日後失效）
+    with patch("tracker.today_taipei", return_value=date(2026, 12, 24)), \
+         patch("tracker.get_twse_realtime", return_value={}), \
+         patch("tracker.get_yahoo_tw_realtime", return_value=yh_out):
         merged = get_merged_realtime()
         assert merged["t00"]["price"] == 37822.84
         assert merged["00933B"]["price"] == 15.68
@@ -415,7 +420,8 @@ def run_tests():
         assert chart_out["trade_date"] == date(2026, 12, 24)
 
     # 測試 get_merged_realtime 在 TWSE 與 Yahoo TW 皆回空時，自動退回 Yahoo chart/v8 取得正確昨收
-    with patch("tracker.get_twse_realtime", return_value={}), \
+    with patch("tracker.today_taipei", return_value=date(2026, 12, 24)), \
+         patch("tracker.get_twse_realtime", return_value={}), \
          patch("tracker.get_yahoo_tw_realtime", return_value={}), \
          patch("tracker.get_yahoo_chart_quote", return_value=chart_out):
         merged_chart = get_merged_realtime()
@@ -488,6 +494,39 @@ def run_tests():
     from portfolio import ASSET_CATALOG, infer_asset_meta
     assert ASSET_CATALOG["00933B"]["group"] == "bond"
     assert infer_asset_meta("00999B")["group"] == "bond"
+
+    print("=== 9. 測試台股休市自動判斷與停發推播防護 ===")
+    import tracker as _tr2
+    # 週末判斷
+    ok_sat, reason_sat = is_tw_trading_day(date(2026, 12, 26))
+    assert (not ok_sat) and "週末" in reason_sat
+    # 證交所行事曆解析（排除「開始交易日／最後交易日」）
+    mock_hol_resp = MagicMock(status_code=200)
+    mock_hol_resp.json.return_value = {
+        "data": [
+            ["2027-01-01", "中華民國開國紀念日", "依規定放假1日。"],
+            ["2027-01-04", "國曆新年開始交易日", "國曆新年開始交易。"],
+            ["2027-02-01", "農曆春節前最後交易日", "農曆春節前最後交易。"],
+            ["2027-02-02", "市場無交易，僅辦理結算交割作業。", ""],
+            ["2027-12-24", "行憲紀念日", "補假1日。"],
+        ]
+    }
+    _tr2._HOLIDAY_CACHE.clear()
+    with patch("tracker.requests.get", return_value=mock_hol_resp):
+        hols = get_twse_holidays(2027)
+        assert "2027-01-01" in hols and "2027-02-02" in hols and "2027-12-24" in hols
+        assert "2027-01-04" not in hols and "2027-02-01" not in hols
+        assert is_tw_trading_day(date(2027, 1, 1))[0] is False
+        assert is_tw_trading_day(date(2027, 1, 4))[0] is True
+
+    # 模擬 12/25（證交所行事曆未列但即時 t00 仍停在 12/24）-> 排程每日精選必須略過且不發 Discord
+    with patch("tracker.today_taipei", return_value=date(2026, 12, 25)), \
+         patch("tracker.is_tw_trading_day", return_value=(True, "")), \
+         patch("tracker.get_merged_realtime", return_value={"t00": {"price": 38040.02, "yesterday_close": 37271.13, "trade_date": date(2026, 12, 24)}}), \
+         patch("tracker.send_notification") as mock_send:
+        dp_res = run_daily_etf_analysis(force=False, send_line=True)
+        assert dp_res["status"] == "skipped" and "休市" in dp_res["message"]
+        assert mock_send.call_count == 0, "休市日絕對不可發送每日精選 Discord 通知"
 
     print("\n所有測試皆通過！")
 

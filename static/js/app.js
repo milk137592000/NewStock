@@ -354,7 +354,9 @@ async function fetchStatus() {
             twiiPrice.textContent = index.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             
             const diffSign = diff >= 0 ? '+' : '';
-            const staleTag = dropInfo.index_stale ? '（非今日即時資料）' : '';
+            const staleTag = dropInfo.market_closed
+                ? '（今日台股休市）'
+                : (dropInfo.index_stale ? '（非今日即時資料）' : '');
             twiiChange.textContent = `${diffSign}${diff.toFixed(2)} (${diffSign}${pct.toFixed(2)}%)${staleTag}`;
             twiiChange.className = `price-change ${diff >= 0 ? 'up' : 'down'}`;
             

@@ -14,6 +14,9 @@ from dotenv import load_dotenv
 # 防止排程器與 HTTP 請求同時執行造成重複通知的鎖
 _TRACKING_LOCK = threading.Lock()
 
+# 證交所休市日快取（依年份快取 24 小時，避免重複打 API）
+_HOLIDAY_CACHE: dict[int, tuple[float, set[str]]] = {}
+
 # 台北時區 (UTC+8)
 TZ_TAIPEI = timezone(timedelta(hours=8))
 
@@ -24,6 +27,47 @@ def now_taipei():
 def today_taipei():
     """取得台北時間的 date"""
     return datetime.now(TZ_TAIPEI).date()
+
+def get_twse_holidays(year: int) -> set[str]:
+    """從證交所官方 holidaySchedule API 取得休市日期集合（排除「開始交易／最後交易」日）"""
+    now_ts = time.time()
+    cached = _HOLIDAY_CACHE.get(year)
+    if cached and (now_ts - cached[0]) < 86400:
+        return cached[1]
+
+    holidays: set[str] = set()
+    url = f"https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?response=json&queryYear={year}"
+    try:
+        resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
+        if resp.status_code == 200:
+            rows = resp.json().get("data") or []
+            for row in rows:
+                if not isinstance(row, list) or len(row) < 2:
+                    continue
+                d_str = str(row[0]).strip()
+                title = str(row[1]).strip()
+                desc = str(row[2]).strip() if len(row) > 2 else ""
+                combined = f"{title} {desc}"
+                # 排除「國曆新年開始交易日」「農曆春節前最後交易日」
+                if "開始交易" in title or "最後交易" in title:
+                    continue
+                if any(k in combined for k in ("放假", "補假", "市場無交易", "休市")):
+                    holidays.add(d_str)
+            if holidays:
+                _HOLIDAY_CACHE[year] = (now_ts, holidays)
+    except Exception as e:
+        print(f"[HOLIDAY API ERROR] 讀取證交所休市行事曆失敗（將改由即時 t00 交易日期判斷）: {e}")
+    return holidays
+
+def is_tw_trading_day(target_date: date | None = None) -> tuple[bool, str]:
+    """判斷指定日期是否為台股交易日（結合週末 + 證交所休市行事曆；盤中再配合即時 t00 trade_date 涵蓋颱風假）"""
+    d = target_date or today_taipei()
+    if d.weekday() >= 5:
+        return False, "週末休市"
+    holidays = get_twse_holidays(d.year)
+    if d.isoformat() in holidays:
+        return False, "國定假日休市（證交所行事曆）"
+    return True, ""
 
 # 載入環境變數
 load_dotenv()
@@ -1869,10 +1913,15 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
         all_notifications = []
         routed_notifications = []
 
-        # 3. 檢查大盤下跌（僅在今日最新報價時才允許更新狀態或發送警報）
+        # 3. 檢查台股今日是否休市（週末 / 證交所行事曆 / 即時 t00 trade_date 非今日，可涵蓋 12/25 與颱風假）
+        trading_day_ok, holiday_reason = is_tw_trading_day(today_taipei())
+        market_closed = (not trading_day_ok) or (not index_is_fresh)
+        closed_reason = holiday_reason or ("今日無台股即時交易資料（判定為休市）" if not index_is_fresh else "")
+
+        # 3b. 檢查大盤下跌（僅在今日正常開市且為最新報價時才允許更新狀態或發送警報）
         drop_info = {}
         if current_index > 0 and yesterday_close > 0:
-            drop_result = check_market_drop(current_index, yesterday_close, state, config, is_fresh=index_is_fresh)
+            drop_result = check_market_drop(current_index, yesterday_close, state, config, is_fresh=(index_is_fresh and trading_day_ok))
             for m in drop_result["messages"]:
                 all_notifications.append(m)
                 routed_notifications.append((m, "market"))
@@ -1890,6 +1939,8 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                 "drop_pct_step": config.get("DROP_PCT_STEP", 1.0),
                 "effective_drop_threshold": round(yesterday_close * (config.get("DROP_PCT_THRESHOLD", 2.5) / 100.0)) if config.get("DROP_MODE", "pct") == "pct" else config.get("DROP_THRESHOLD", 500),
                 "index_stale": not index_is_fresh,
+                "market_closed": market_closed,
+                "holiday_reason": closed_reason,
             }
         else:
             print("[TRACKER WARNING] 大盤價格異常，跳過大盤跌幅檢查。")
@@ -1903,6 +1954,8 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                 "wave_diff": 0.0,
                 "wave_diff_pct": 0.0,
                 "index_stale": True,
+                "market_closed": True,
+                "holiday_reason": closed_reason or "大盤資料異常",
             }
 
         # 4. 檢查所有 ETF 進場訊號（用多週期規則引擎）
@@ -1983,24 +2036,29 @@ def run_tracking_cycle(send_notifications: bool = True) -> dict:
                     card_data["trigger_count"] = sig_state.get("trigger_count_this_year", 0) if isinstance(sig_state, dict) else 0
                     card_data["cooling_hold"] = cooling_hold
 
-                    sig = check_etf_signals_weekly(code, meta, weekly, state, config)
-                    for m in sig:
-                        all_notifications.append(m)
-                        routed_notifications.append((m, "signal"))
-                    if len(sig) > 0:
-                        card_data["triggered_today"] = True
-                        if not card_data["confirmed_bought"] or is_step_up:
-                            card_data["response_status"] = "pending"
-                            card_data["confirmed_bought"] = False
-                            card_data["cooling_hold"] = False
-                    card_data["signal"] = bool(len(sig) > 0 or (eval_res["actionable"] and not card_data["cooling_hold"]))
+                    if send_notifications and not market_closed:
+                        sig = check_etf_signals_weekly(code, meta, weekly, state, config)
+                        for m in sig:
+                            all_notifications.append(m)
+                            routed_notifications.append((m, "signal"))
+                        if len(sig) > 0:
+                            card_data["triggered_today"] = True
+                            if not card_data["confirmed_bought"] or is_step_up:
+                                card_data["response_status"] = "pending"
+                                card_data["confirmed_bought"] = False
+                                card_data["cooling_hold"] = False
+                        card_data["signal"] = bool(len(sig) > 0 or (eval_res["actionable"] and not card_data["cooling_hold"]))
+                    else:
+                        card_data["signal"] = bool(eval_res["actionable"] and not card_data["cooling_hold"])
 
                 etf_info[code] = card_data
 
-        # 5. 發送通知（只有在允許發送通知時才批次合併推播並寫入 state，避免大量並行請求觸發 429）
-        if send_notifications:
+        # 5. 發送通知（休市日或靜音模式一律不發送 Discord/LINE 也不覆寫狀態檔）
+        if send_notifications and not market_closed:
             send_notifications_batch(routed_notifications)
             save_state(state)
+        elif market_closed and send_notifications:
+            print(f"[HOLIDAY GUARD] 今日台股休市（{closed_reason}），略過所有 Discord/LINE 推播。")
         else:
             if all_notifications:
                 print(f"[TRACKER] 靜音模式，略過發送 {len(all_notifications)} 則通知且不覆寫狀態檔。")
@@ -2025,8 +2083,26 @@ def run_daily_etf_analysis(force: bool = False, send_line: bool = True) -> dict:
         print(f"[DAILY PICK] 今日（{today_str}）已執行過每日精選分析，跳過執行。")
         return {"status": "skipped", "message": f"今日已執行過 ({today_str})"}
 
+    # 自動休市防護（1）：週末或證交所國定假日休市，排程不發送每日精選推播
+    if not force:
+        trading_day_ok, holiday_reason = is_tw_trading_day(today_dt)
+        if not trading_day_ok:
+            print(f"[DAILY PICK] 今日（{today_str}）台股休市：{holiday_reason}，略過每日精選推播。")
+            return {"status": "skipped", "message": f"今日台股休市（{holiday_reason}），不推播每日精選"}
+
     print(f"\n[DAILY PICK] 開始執行長線標的每日精選分析：{today_str}")
     realtime = get_merged_realtime(include_watchlist=True)
+
+    # 自動休市防護（2）：實時檢查 t00 最新交易日期（捕捉 12/25、颱風假及雲端 IP 無法讀取證交所行事曆之情況）
+    if not force and send_line:
+        t00_info = realtime.get("t00") or {}
+        t00_trade_date = t00_info.get("trade_date")
+        if t00_trade_date != today_dt:
+            print(f"[DAILY PICK] 今日（{today_str}）大盤最新交易日為 {t00_trade_date}（非今日），判定為台股休市，略過推播。")
+            return {
+                "status": "skipped",
+                "message": f"今日無台股交易（大盤最新日期 {t00_trade_date}），判定為休市，略過每日精選推播",
+            }
 
     # 合併現有主力 ETF 與觀察池 ETF
     all_targets = {}
